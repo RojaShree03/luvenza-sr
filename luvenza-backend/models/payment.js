@@ -9,6 +9,7 @@ const IMMUTABLE_AFTER_CAPTURE = [
     'customerId',
     'attemptNumber',
     'idempotencyKey',
+    'activeOrderKey',
     'razorpayOrderId',
     'razorpayPaymentId',
     'amountMinor',
@@ -44,6 +45,13 @@ const paymentSchema = new mongoose.Schema({
         trim: true,
         minlength: 8,
         maxlength: 128
+    },
+    // Unique while an attempt is unresolved. Failed attempts release this key;
+    // captured/review attempts retain it so the Order cannot be charged again.
+    activeOrderKey: {
+        type: String,
+        trim: true,
+        maxlength: 24
     },
     razorpayOrderId: {
         type: String,
@@ -113,6 +121,13 @@ paymentSchema.index(
     }
 );
 paymentSchema.index({ customerId: 1, orderId: 1, attemptNumber: -1 });
+paymentSchema.index(
+    { activeOrderKey: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { activeOrderKey: { $type: 'string' } }
+    }
+);
 
 paymentSchema.post('init', function (document) {
     document.$locals.persistedStatus = document.status;
@@ -125,6 +140,15 @@ paymentSchema.post('save', function (document) {
 paymentSchema.pre('validate', function () {
     if (this.isNew && this.status !== 'creating') {
         throw new Error('A new payment attempt must start in creating status');
+    }
+    if (this.isNew && this.activeOrderKey !== String(this.orderId)) {
+        throw new Error('A new payment attempt requires its Order active-reservation key');
+    }
+    if (this.status !== 'failed' && this.activeOrderKey !== String(this.orderId)) {
+        throw new Error('An unresolved payment attempt must retain its Order reservation');
+    }
+    if (this.status === 'failed' && this.activeOrderKey) {
+        throw new Error('A failed payment attempt must release its Order reservation');
     }
 
     const previousStatus = this.$locals.persistedStatus;
@@ -215,6 +239,15 @@ const guardSingleDocumentUpdate = async function () {
                 && isPathUpdated(update, field))) {
             throw new Error('Captured payment identity and amount fields cannot change during capture');
         }
+        if (nextStatus === 'failed'
+            && !Object.hasOwn(update.$unset || {}, 'activeOrderKey')) {
+            throw new Error('A failed payment attempt must release its Order reservation');
+        }
+    }
+
+    if (isPathUpdated(update, 'activeOrderKey')
+        && (update.status ?? update.$set?.status) !== 'failed') {
+        throw new Error('Order reservation changes are permitted only when an attempt fails');
     }
 
     if (current.status === 'captured' && changesProtectedField) {

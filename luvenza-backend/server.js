@@ -6,6 +6,7 @@ const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
 
 const connectDB = require('./config/db');
+const { validateRuntimeConfig } = require('./config/runtimeConfig');
 const authRoutes = require('./routes/authRoutes');
 const productRoutes = require('./routes/productRoutes');
 const userRoutes = require('./routes/userRoutes');
@@ -62,7 +63,8 @@ app.get("/", (req, res) => {
 
 const startServer = async()=>{
     try{
-        await connectDB();
+        const runtimeConfig = validateRuntimeConfig();
+        await connectDB(runtimeConfig.mongodbUri);
 
         app.listen(PORT,()=>{
             console.log(`Server is running in the port: ${PORT}`);

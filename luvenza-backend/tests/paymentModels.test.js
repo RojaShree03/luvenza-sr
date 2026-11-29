@@ -37,6 +37,7 @@ const validPayment = overrides => new Payment({
     customerId,
     attemptNumber: 1,
     idempotencyKey: 'customer-attempt-key-0001',
+    activeOrderKey: orderId,
     amountMinor: 249900,
     currency: 'INR',
     ...overrides
@@ -50,59 +51,52 @@ const validEvent = overrides => new PaymentWebhookEvent({
     ...overrides
 });
 
-test('Payment repository exposes only attempt creation and state transition writes', async () => {
-    let persisted;
+test('Payment repository allocates attempts and transitions state with a version CAS', async () => {
+    const records = [];
     let lastFilter;
     class FakePaymentModel {
-        constructor(fields) {
-            Object.assign(this, fields);
-            this._id = 'payment-1';
-            this.__v = 0;
-        }
-        async save() {
-            persisted = { ...this };
-            return this;
-        }
+        constructor(fields) { Object.assign(this, fields); this._id = 'payment-1'; this.__v = 0; }
+        async save() { records.push(this); return this; }
         static findOne(filter) {
-            const matches = () => persisted && (
-                filter._id ? persisted._id === filter._id
-                    : persisted.customerId === filter.customerId
-                        && persisted.orderId === filter.orderId
-                        && persisted.idempotencyKey === filter.idempotencyKey
-            ) ? persisted : null;
+            let result = records.filter(record => Object.entries(filter).every(([key, value]) =>
+                record[key] === value
+            )).sort((a, b) => b.attemptNumber - a.attemptNumber)[0] || null;
             const query = {
-                then: (resolve, reject) => Promise.resolve(matches()).then(resolve, reject),
-                select: () => ({ lean: async () => persisted && (
-                    filter._id ? persisted._id === filter._id
-                        : persisted.customerId === filter.customerId
-                            && persisted.orderId === filter.orderId
-                            && persisted.idempotencyKey === filter.idempotencyKey
-                ) ? { status: persisted.status, __v: persisted.__v } : null })
+                sort() { return query; },
+                select() { return query; },
+                lean: async () => result && { attemptNumber: result.attemptNumber, status: result.status, __v: result.__v },
+                then: (resolve, reject) => Promise.resolve(result).then(resolve, reject)
             };
             return query;
         }
         static async findOneAndUpdate(filter, update) {
             lastFilter = filter;
-            if (!persisted || filter._id !== persisted._id
-                || filter.status !== persisted.status || filter.__v !== persisted.__v) return null;
-            persisted = { ...persisted, ...update.$set, __v: persisted.__v + 1 };
-            return persisted;
+            const record = records.find(candidate => candidate._id === filter._id);
+            if (!record || filter.status !== record.status || filter.__v !== record.__v) return null;
+            Object.assign(record, update.$set);
+            for (const key of Object.keys(update.$unset || {})) delete record[key];
+            record.__v++;
+            return record;
         }
     }
 
     const repository = createPaymentRepository(FakePaymentModel);
-    assert.deepEqual(Object.keys(repository).sort(), ['createPaymentAttempt', 'transitionPaymentState']);
-    await repository.createPaymentAttempt({
-        orderId, customerId, attemptNumber: 1,
-        idempotencyKey: 'repo-payment-attempt-1', amountMinor: 12500, currency: 'INR'
+    assert.deepEqual(Object.keys(repository).sort(), [
+        'createPaymentAttempt', 'createPaymentAttemptWithResult',
+        'findActivePaymentAttempt', 'findPaymentAttemptById', 'transitionPaymentState'
+    ]);
+    const attempt = await repository.createPaymentAttempt({
+        orderId, customerId, idempotencyKey: 'repo-payment-attempt-1', amountMinor: 12500, currency: 'INR'
     });
+    assert.equal(attempt.attemptNumber, 1);
+    assert.equal(attempt.activeOrderKey, orderId);
     const created = await repository.transitionPaymentState({
         paymentId: 'payment-1', nextStatus: 'created', razorpayOrderId: 'order_provider_1'
     });
     assert.equal(created.status, 'created');
-    assert.equal(persisted.razorpayOrderId, 'order_provider_1');
+    assert.equal(created.razorpayOrderId, 'order_provider_1');
     assert.deepEqual(lastFilter, { _id: 'payment-1', status: 'creating', __v: 0 });
-    assert.equal(persisted.__v, 1);
+    assert.equal(created.__v, 1);
     await assert.rejects(repository.transitionPaymentState({
         paymentId: 'payment-1', nextStatus: 'pending'
     }), /Invalid payment status transition/);
@@ -115,18 +109,33 @@ test('payment retry returns the same attempt and concurrent duplicate-key retry 
         async save() {
             if (records.some(record => record.customerId === this.customerId
                 && record.orderId === this.orderId && record.idempotencyKey === this.idempotencyKey)) {
-                const error = new Error('duplicate'); error.code = 11000; throw error;
+                const error = new Error('duplicate'); error.code = 11000;
+                error.keyPattern = { customerId: 1, orderId: 1, idempotencyKey: 1 }; throw error;
+            }
+            if (records.some(record => record.orderId === this.orderId && record.attemptNumber === this.attemptNumber)) {
+                const error = new Error('duplicate'); error.code = 11000;
+                error.keyPattern = { orderId: 1, attemptNumber: 1 }; throw error;
+            }
+            if (records.some(record => record.activeOrderKey === this.activeOrderKey)) {
+                const error = new Error('duplicate'); error.code = 11000;
+                error.keyPattern = { activeOrderKey: 1 }; throw error;
             }
             records.push(this); return this;
         }
-        static async findOne(filter) {
-            if (filter._id) return records.find(record => record._id === filter._id) || null;
-            return records.find(record => record.customerId === filter.customerId
-                && record.orderId === filter.orderId && record.idempotencyKey === filter.idempotencyKey) || null;
+        static findOne(filter) {
+            let result = records.filter(record => Object.entries(filter).every(([key, value]) => record[key] === value))
+                .sort((a, b) => b.attemptNumber - a.attemptNumber)[0] || null;
+            const query = {
+                sort() { return query; },
+                select() { return query; },
+                lean: async () => result && { attemptNumber: result.attemptNumber },
+                then: (resolve, reject) => Promise.resolve(result).then(resolve, reject)
+            };
+            return query;
         }
     }
     const repo = createPaymentRepository(ConcurrentPayment);
-    const request = { orderId, customerId, attemptNumber: 1, idempotencyKey: 'stable-retry-key-001', amountMinor: 3400 };
+    const request = { orderId, customerId, idempotencyKey: 'stable-retry-key-001', amountMinor: 3400 };
     const [first, retried] = await Promise.all([
         repo.createPaymentAttempt(request), repo.createPaymentAttempt(request)
     ]);
@@ -249,6 +258,10 @@ test('Payment schema declares unique attempt, scoped idempotency and provider id
     const declared = Payment.schema.indexes();
     const expected = [
         [{ orderId: 1, attemptNumber: 1 }, { unique: true }],
+        [{ activeOrderKey: 1 }, {
+            unique: true,
+            partialFilterExpression: { activeOrderKey: { $type: 'string' } }
+        }],
         [{ customerId: 1, orderId: 1, idempotencyKey: 1 }, { unique: true }],
         [{ razorpayOrderId: 1 }, {
             unique: true,
@@ -377,13 +390,34 @@ test('Payment guarded query updates use persisted status and version as a CAS', 
     assert.equal(context.update.$inc.__v, 1);
 });
 
+test('failed Payment transition must atomically release its active Order reservation', async () => {
+    await assert.rejects(runPaymentUpdateGuard({
+        current: { status: 'created', __v: 2 },
+        query: { _id: orderId },
+        update: { $set: { status: 'failed' } }
+    }), /must release its Order reservation/);
+    const valid = await runPaymentUpdateGuard({
+        current: { status: 'created', __v: 2 },
+        query: { _id: orderId },
+        update: { $set: { status: 'failed' }, $unset: { activeOrderKey: 1 } }
+    });
+    assert.equal(valid.update.$inc.__v, 1);
+    await assert.rejects(runPaymentUpdateGuard({
+        current: { status: 'created', __v: 2 },
+        query: { _id: orderId },
+        update: { $set: { activeOrderKey: 'different-order-id' } }
+    }), /permitted only when an attempt fails/);
+});
+
 test('a stale loaded Payment document cannot overwrite a query-captured payment', async t => {
     const stale = Payment.hydrate({
         _id: '64b000000000000000000503', orderId, customerId,
         attemptNumber: 1, idempotencyKey: 'stale-payment-key-001',
+        activeOrderKey: orderId,
         amountMinor: 249900, currency: 'INR', status: 'created', __v: 0
     });
     stale.status = 'failed';
+    stale.activeOrderKey = undefined;
     stale.amountMinor = 1;
 
     const originalUpdateOne = Payment.collection.updateOne;
@@ -412,7 +446,7 @@ test('competing Payment state updates share the same version and only one CAS ca
     const competing = await runPaymentUpdateGuard({
         current: initial,
         query: { _id: orderId },
-        update: { $set: { status: 'failed' } }
+        update: { $set: { status: 'failed' }, $unset: { activeOrderKey: 1 } }
     });
     let persisted = { ...initial };
     const applyCas = context => {
@@ -743,4 +777,13 @@ test('payment readiness rejects incorrect uniqueness and partial filters', async
         collectionWithIndexes(indexesFromRequirements(PAYMENT_REQUIRED_INDEXES)),
         collectionWithIndexes(webhookIndexes)
     ), /PaymentWebhookEvent indexes are missing/);
+});
+
+test('payment readiness fails closed when the active Order reservation index is missing', async () => {
+    const paymentIndexes = indexesFromRequirements(PAYMENT_REQUIRED_INDEXES)
+        .filter(index => !index.key.activeOrderKey);
+    await assert.rejects(verifyPaymentIndexes(
+        collectionWithIndexes(paymentIndexes),
+        collectionWithIndexes(indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES))
+    ), /activeOrderKey_1/);
 });

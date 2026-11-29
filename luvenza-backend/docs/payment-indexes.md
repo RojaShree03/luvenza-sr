@@ -37,6 +37,11 @@ db.payments.createIndex(
   { customerId: 1, orderId: 1, attemptNumber: -1 }
 )
 
+db.payments.createIndex(
+  { activeOrderKey: 1 },
+  { unique: true, partialFilterExpression: { activeOrderKey: { $type: "string" } } }
+)
+
 db.paymentwebhookevents.createIndex(
   { eventId: 1 },
   { unique: true }
@@ -54,11 +59,17 @@ db.paymentwebhookevents.createIndex(
 The existing Stage 4 checkout index remains a separate required index and is
 still checked by `config/checkoutIndexReadiness.js`.
 
-Payment attempt numbers may contain gaps. A future payment service must
-allocate the next attempt number safely under concurrent requests, using the
-unique `{ orderId, attemptNumber }` index as the final duplicate guard and
-retrying allocation after a duplicate-key conflict. The model does not reserve
-or allocate attempt numbers itself.
+Payment attempt numbers may contain gaps. `paymentRepository.js` allocates the
+next number from the persisted maximum, retries a bounded number of times only
+for a duplicate `{ orderId, attemptNumber }`, and relies on that unique index
+for cross-instance serialization. The partial unique `{ activeOrderKey: 1 }`
+index is the atomic per-Order active-session reservation. It is present while
+an attempt is `creating`, `created`, `authorized`, `captured` or `needs_review`;
+a transition to terminal `failed` releases it atomically. Captured and review
+attempts retain it to prevent another payment session before later reconciliation.
+There is no expiring reservation lease: an ambiguous attempt remains attached
+to the same local Payment ID and receipt, and same-key retries reconcile it.
+Different idempotency keys conflict while the reservation exists.
 
 Captured payment and webhook event deletion is blocked through supported
 Mongoose model and document deletion methods. This is application-level
@@ -112,15 +123,44 @@ restricted and review new database access paths.
 The repository's deterministic model factories are test-only. Production
 processing tokens use Node's cryptographic `randomUUID()` and lease duration
 and time are not caller-controlled. Payment attempt numbers may contain gaps;
-Stage 5.3 must allocate them safely under concurrency and retry duplicate
-`{ orderId, attemptNumber }` conflicts while preserving the stable
-customer/order idempotency key.
+payment attempt creation preserves the stable customer/order idempotency key.
 
-Before production, use a disposable MongoDB deployment to test concurrent
-payment creation and compare-and-set updates, webhook duplicate inserts,
-concurrent claims and expired-lease reclamation, stale completion/failure,
-server-time pipeline execution, actual unique-index enforcement, and startup
-failure on missing/mismatched indexes. Stage 5.3 must load orders using the
-authenticated customer identity, verify ownership and `Awaiting_Payment`, and
-derive amount/currency from the saved order. Controllers, routes, Razorpay
-calls, and payment verification remain outside Stage 5.2.
+## Stage 5.3 initiation
+
+`POST /api/orders/:orderId/payment-attempts` requires authentication, the
+`customer` role, and an `Idempotency-Key` header. It loads the Order by both
+`_id` and the authenticated customer ID, requires `Awaiting_Payment`, and uses
+the saved `totalAmount`. The body accepts no fields. Amount conversion parses
+the stored decimal representation into integer paise and rejects precision
+that cannot be represented exactly; it does not round. Currency is fixed to
+INR. `RAZORPAY_MAX_AMOUNT_PAISE` must match the merchant account's configured
+per-order limit.
+
+Each local Payment is one Razorpay Order session. The provider receipt is
+`lv` plus the persisted Payment ObjectId (26 ASCII characters), so retries use
+the same receipt. The official SDK is configured with a bounded 12-second HTTP
+timeout. After an ambiguous network outcome, the attempt remains `creating`;
+the service searches Orders by receipt, validates the full provider identity,
+and may repeat only the identical create request with the same receipt. The
+provider's unique receipt behavior prevents a second Order; duplicate receipts
+are reconciled rather than treated as success. An unresolved attempt never
+releases the active-order reservation. The client must retry using the same
+idempotency key.
+
+The endpoint returns only local Payment ID, Razorpay Order ID, amount in paise,
+INR and the public `RAZORPAY_KEY_ID`. `RAZORPAY_KEY_SECRET` remains server-side.
+Razorpay automatic capture must be enabled in the merchant account settings; this
+endpoint does not capture or verify payments.
+The Order remains `Awaiting_Payment`; this stage does not verify capture, mark
+an Order `Paid`, or start production. Admin cancellation can race an open
+provider session; the Order remains cancelled, no checkout data is returned
+after cancellation is observed, and any later verified capture belongs to the
+future verification/reconciliation workflow. Refunds remain Stage 6.
+
+Before rollout, provision the new active-order unique partial index through the
+approved database change process. The application does not create it and fails
+startup if it is absent. Validate indexes and concurrency behavior on a
+disposable MongoDB deployment, including simultaneous active reservations,
+attempt-number races, duplicate provider receipts, and startup failure on a
+missing or mismatched index. No live MongoDB or Razorpay integration has been
+tested here.

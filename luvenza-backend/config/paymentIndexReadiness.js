@@ -20,6 +20,11 @@ const PAYMENT_REQUIRED_INDEXES = Object.freeze([
     {
         key: [['customerId', 1], ['orderId', 1], ['attemptNumber', -1]],
         unique: false
+    },
+    {
+        key: [['activeOrderKey', 1]],
+        unique: true,
+        partialFilterExpression: { activeOrderKey: { $type: 'string' } }
     }
 ]);
 
