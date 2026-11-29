@@ -1,27 +1,17 @@
-# Payment index deployment requirements
+# Payment indexes and startup readiness
 
-Payment and webhook models use `autoIndex: false`. The application does not
-create, drop, or modify these indexes. `config/paymentIndexReadiness.js` checks
-the live definitions during startup and the server exits before listening if a
-required index is absent or does not match.
+`models/payment.js` is the source of truth for these indexes. `config/paymentIndexReadiness.js` creates the declared indexes during startup and then compares MongoDB's actual index metadata to the required key pattern, uniqueness, sparse option, and partial filter. The server does not begin listening if index creation or verification fails.
 
-The Mongoose collection names are `payments` and `paymentwebhookevents`. Before
-deploying this version, an operator must check whether each collection exists,
-check for duplicate values that conflict with unique indexes, and provision the
-following definitions through the approved database change process. Create a
-collection only if it does not already exist. These commands are documentation
-only; they were not run as part of Stage 5.2.
+| Name | Key | Options | Purpose |
+| --- | --- | --- | --- |
+| `uniq_active_payment_per_order` | `{ activeOrderKey: 1 }` | `unique: true`, `partialFilterExpression: { activeOrderKey: { $type: "string" } }` | Allows at most one active attempt per Order; terminal attempts unset `activeOrderKey`. |
+| `uniq_payment_attempt_number` | `{ orderId: 1, attemptNumber: 1 }` | `unique: true` | Prevents duplicate allocated attempt numbers for an Order. |
+| `uniq_payment_idempotency_key` | `{ orderId: 1, idempotencyKey: 1 }` | `unique: true` | Makes replay and key-conflict checks durable across backend instances. |
+| `uniq_razorpay_order_id` | `{ razorpayOrderId: 1 }` | `unique: true`, `sparse: true` | Prevents one provider Order from being attached to multiple local attempts. |
 
-```javascript
-db.payments.createIndex(
-  { orderId: 1, attemptNumber: 1 },
-  { unique: true }
-)
+The active index intentionally uses a string-typed partial filter. `activeOrderKey` is stored as the string form of the local Order ObjectId while the reservation is live; it is unset when that attempt becomes paid, cancelled, or definitively failed. `initiating`, `ambiguous`, and `created` attempts retain the reservation. A lease can be reclaimed only for the same idempotency key after expiry; recovery queries Razorpay by the stable receipt before attempting another create.
 
-db.payments.createIndex(
-  { customerId: 1, orderId: 1, idempotencyKey: 1 },
-  { unique: true }
-)
+Startup index creation will fail if existing data violates a unique index. Resolve duplicate records before deploying this version. The readiness matcher checks the exact index name, ordered key document, `unique`, `sparse`, and partial filter. It intentionally ignores server-generated metadata such as `v` and `ns`.
 
 db.payments.createIndex(
   { razorpayOrderId: 1 },

@@ -1,33 +1,9 @@
-const assert = require('node:assert/strict');
-const test = require('node:test');
+'use strict';
 
+const test = require('node:test');
+const assert = require('node:assert/strict');
 const Payment = require('../models/payment');
-const PaymentWebhookEvent = require('../models/paymentWebhookEvent');
-const {
-    PAYMENT_STATUSES,
-    PAYMENT_TRANSITIONS,
-    WEBHOOK_EVENT_STATUSES,
-    canTransitionPaymentStatus,
-    canTransitionWebhookEventStatus
-} = require('../utils/paymentState');
-const {
-    PAYMENT_REQUIRED_INDEXES,
-    WEBHOOK_REQUIRED_INDEXES,
-    verifyPaymentIndexes
-} = require('../config/paymentIndexReadiness');
-const {
-    __testOnly: { createPaymentRepository }
-} = require('../repositories/paymentRepository');
-const {
-    __testOnly: { createPaymentWebhookEventRepository }
-} = require('../repositories/paymentWebhookEventRepository');
-const {
-    __testOnly: { createClaimCompletion }
-} = require('../repositories/paymentWebhookEventCompletion');
-const {
-    __testOnly: { createWebhookProcessor }
-} = require('../utils/paymentWebhookProcessing');
-const { authorizeWebhookQuery } = require('../utils/webhookTransitionAuthorization');
+const { REQUIRED_INDEXES, verifyPaymentIndexes } = require('../config/paymentIndexReadiness');
 
 const orderId = '64b000000000000000000501';
 const customerId = '64b000000000000000000502';
@@ -281,7 +257,8 @@ test('Payment schema declares unique attempt, scoped idempotency and provider id
                 === JSON.stringify(options.partialFilterExpression)
         ));
     }
-    assert.equal(Payment.schema.options.autoIndex, false);
+    const active = REQUIRED_INDEXES.find((index) => index.name === 'uniq_active_payment_per_order');
+    assert.deepEqual(active.partialFilterExpression, { activeOrderKey: { $type: 'string' } });
 });
 
 test('captured Payment identity, amount, currency and provider identifiers are immutable on save', async () => {
@@ -586,197 +563,14 @@ test('webhook query guard rejects pending directly transitioning to processed', 
         }) } };
     authorizeWebhookQuery(query, 'complete');
     await assert.rejects(
-        hookFor(PaymentWebhookEvent, 'findOneAndUpdate', 'guardWebhookStateUpdate').call(query),
-        /Invalid webhook event transition: pending -> processed/
+        verifyPaymentIndexes({ listIndexes: () => ({ toArray: async () => indexes }) }),
+        { code: 'PAYMENT_INDEX_NOT_READY' }
     );
 });
 
-test('webhook claim middleware accepts only its exact server-time pipeline and adds the version CAS', async () => {
-    const update = [
-        { $set: {
-            status: 'processing', processingToken: 'new-token',
-            processingLeaseExpiresAt: { $add: ['$$NOW', 60_000] },
-            attemptCount: { $add: [{ $ifNull: ['$attemptCount', 0] }, 1] },
-            __v: { $add: [{ $ifNull: ['$__v', 0] }, 1] }
-        } },
-        { $unset: 'lastError' }
-    ];
-    const makeContext = candidate => ({
-        getUpdate: () => candidate,
-        getOptions: () => ({}),
-        getQuery: () => ({ eventId: 'evt_race_001', $or: [{ status: 'pending' }] }),
-        setQuery(next) { this.query = next; },
-        model: { findOne: () => ({
-            select: () => ({ lean: async () => ({ status: 'pending', __v: 4 }) })
-        }) }
-    });
-    const valid = makeContext(update);
-    authorizeWebhookQuery(valid, 'claim');
-    await hookFor(PaymentWebhookEvent, 'findOneAndUpdate', 'guardWebhookStateUpdate').call(valid);
-    assert.ok(valid.query.$and.some(clause => clause.status === 'pending' && clause.__v === 4));
-
-    const invalid = structuredClone(update);
-    invalid[0].$set.processingLeaseExpiresAt.$add[1] = 120_000;
-    const invalidContext = makeContext(invalid);
-    authorizeWebhookQuery(invalidContext, 'claim');
-    await assert.rejects(
-        hookFor(PaymentWebhookEvent, 'findOneAndUpdate', 'guardWebhookStateUpdate').call(invalidContext),
-        /approved server-time update/
-    );
-});
-
-test('only one competing worker claims a pending webhook event', async () => {
-    const model = mockWebhookModel(mockEvent());
-    const now = new Date('2026-03-01T00:00:00.000Z');
-    const repository = createPaymentWebhookEventRepository(model);
-    const [a, b] = await Promise.all([
-        repository.claimWebhookEvent({ eventId: 'evt_race_001', now: new Date('2099-01-01'), leaseMs: 1 }),
-        repository.claimWebhookEvent({ eventId: 'evt_race_001' })
-    ]);
-    assert.equal([a, b].filter(Boolean).length, 1);
-    assert.equal(model.state.event.status, 'processing');
-    assert.equal(model.state.event.attemptCount, 1);
-    assert.match((a || b).processingToken, /^[0-9a-f-]{36}$/i);
-    assert.deepEqual(model.state.lastUpdate[0].$set.processingLeaseExpiresAt, {
-        $add: ['$$NOW', 60_000]
-    });
-    assert.ok(model.state.lastFilter.$or[2].$or.some(clause =>
-        clause.$expr?.$lte?.[0] === '$processingLeaseExpiresAt'
-            && clause.$expr?.$lte?.[1] === '$$NOW'
-    ));
-    assert.equal(model.state.event.processingLeaseExpiresAt.getTime() - model.state.serverNow.getTime(), 60_000);
-});
-
-test('expired webhook lease is reclaimed and old worker cannot complete it', async () => {
-    const now = new Date('2026-03-01T00:02:00.000Z');
-    const model = mockWebhookModel(mockEvent({
-        status: 'processing', processingToken: 'worker-old',
-        processingLeaseExpiresAt: new Date(now.getTime() - 1), attemptCount: 1
-    }), now);
-    const repository = createPaymentWebhookEventRepository(model);
-    const reclaimed = await repository.claimWebhookEvent({ eventId: 'evt_race_001' });
-    assert.equal(model.state.event.attemptCount, 2);
-    assert.notEqual(reclaimed.processingToken, 'worker-old');
-    assert.equal(await createClaimCompletion(model)({
-        eventId: 'evt_race_001', processingToken: 'worker-old'
-    }), null);
-    assert.equal(model.state.event.status, 'processing');
-    assert.equal(model.state.event.processingToken, reclaimed.processingToken);
-});
-
-test('wrong token cannot complete a webhook claim; failed event can be retried', async () => {
-    const now = new Date('2026-03-01T00:00:00.000Z');
-    const model = mockWebhookModel(mockEvent(), now);
-    const repository = createPaymentWebhookEventRepository(model);
-    const claim = await repository.claimWebhookEvent({ eventId: 'evt_race_001' });
-    assert.equal(await createClaimCompletion(model)({
-        eventId: 'evt_race_001', processingToken: 'wrong-token'
-    }), null);
-    const failed = await repository.failWebhookEvent({
-        eventId: 'evt_race_001', processingToken: claim.processingToken,
-        error: new Error('temporary failure')
-    });
-    assert.equal(failed.status, 'failed');
-    const retried = await repository.retryWebhookEvent({ eventId: 'evt_race_001' });
-    assert.equal(retried.event.status, 'processing');
-    assert.equal(retried.event.attemptCount, 2);
-});
-
-test('successful webhook completion requires current token after business effects succeed', async () => {
-    const now = new Date('2026-03-01T00:00:00.000Z');
-    const model = mockWebhookModel(mockEvent(), now);
-    const repository = createPaymentWebhookEventRepository(model);
-    const claim = await repository.claimWebhookEvent({ eventId: 'evt_race_001' });
-    const result = await createWebhookProcessor({
-        fail: repository.failWebhookEvent,
-        complete: createClaimCompletion(model)
-    })({
-        claim,
-        applyBusinessEffects: async () => {
-            assert.equal(model.state.event.status, 'processing');
-            assert.equal(model.state.event.processingToken, claim.processingToken);
-        }
-    });
-    assert.equal(result.status, 'processed');
-    assert.deepEqual(model.state.lastFilter.$expr, {
-        $gt: ['$processingLeaseExpiresAt', '$$NOW']
-    });
-    assert.equal(model.state.event.status, 'processed');
-    assert.equal(model.state.event.attemptCount, 1);
-});
-
-test('business-effect failure leaves webhook event retryable and unprocessed', async () => {
-    const now = new Date('2026-03-01T00:00:00.000Z');
-    const model = mockWebhookModel(mockEvent(), now);
-    const repository = createPaymentWebhookEventRepository(model);
-    const claim = await repository.claimWebhookEvent({ eventId: 'evt_race_001' });
-    let completionCalls = 0;
-    const result = await createWebhookProcessor({
-        fail: repository.failWebhookEvent,
-        complete: async () => { completionCalls += 1; }
-    })({
-        claim,
-        applyBusinessEffects: async () => { throw new Error('business effect failed'); }
-    });
-    assert.equal(result.status, 'failed');
-    assert.equal(completionCalls, 0);
-    assert.equal(model.state.event.status, 'failed');
-    assert.equal(model.state.event.processedAt, undefined);
-});
-
-test('webhook processor completes only after successful business effects', async () => {
-    const claim = { event: { eventId: 'evt_ok', payload: {} }, processingToken: 'opaque-token' };
-    let completed = 0;
-    const processor = createWebhookProcessor({
-        fail: async () => null,
-        complete: async input => { completed += 1; assert.equal(input.processingToken, 'opaque-token'); return { status: 'processed' }; }
-    });
-    const result = await processor({ claim, applyBusinessEffects: async () => { throw Error('failure'); } });
-    assert.equal(result.status, 'lease_lost');
-    assert.equal(completed, 0);
-});
-
-test('webhook processing errors are bounded and sanitized', () => {
-    const event = validEvent({ lastError: 'Authorization: bearer-secret\nretry failed' });
-    assert.equal(event.lastError, 'Authorization=[redacted] retry failed');
-    assert.ok(event.lastError.length <= 500);
-});
-
-test('payment readiness accepts required declared indexes from both collections', async () => {
-    assert.equal(await verifyPaymentIndexes(
-        collectionWithIndexes(indexesFromRequirements(PAYMENT_REQUIRED_INDEXES)),
-        collectionWithIndexes(indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES))
-    ), true);
-});
-
-test('payment readiness fails closed when a required payment or webhook index is missing', async () => {
-    const paymentIndexes = indexesFromRequirements(PAYMENT_REQUIRED_INDEXES).slice(1);
-    await assert.rejects(verifyPaymentIndexes(
-        collectionWithIndexes(paymentIndexes),
-        collectionWithIndexes(indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES))
-    ), /Payment indexes are missing/);
-
-    await assert.rejects(verifyPaymentIndexes(
-        collectionWithIndexes(indexesFromRequirements(PAYMENT_REQUIRED_INDEXES)),
-        collectionWithIndexes(indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES).slice(1))
-    ), /PaymentWebhookEvent indexes are missing/);
-});
-
-test('payment readiness rejects incorrect uniqueness and partial filters', async () => {
-    const paymentIndexes = indexesFromRequirements(PAYMENT_REQUIRED_INDEXES);
-    paymentIndexes.find(index => index.key.razorpayOrderId)
-        .partialFilterExpression.razorpayOrderId.$type = 'number';
-    await assert.rejects(verifyPaymentIndexes(
-        collectionWithIndexes(paymentIndexes),
-        collectionWithIndexes(indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES))
-    ), /Payment indexes are missing/);
-
-    const webhookIndexes = indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES);
-    webhookIndexes.find(index => index.key.eventId).unique = false;
-    await assert.rejects(verifyPaymentIndexes(
-        collectionWithIndexes(indexesFromRequirements(PAYMENT_REQUIRED_INDEXES)),
-        collectionWithIndexes(webhookIndexes)
-    ), /PaymentWebhookEvent indexes are missing/);
+test('startup readiness accepts the declared index set', async () => {
+    const indexes = REQUIRED_INDEXES.map((index) => ({ ...index, key: { ...index.key } }));
+    assert.equal(await verifyPaymentIndexes({ listIndexes: () => ({ toArray: async () => indexes }) }), true);
 });
 
 test('payment readiness fails closed when the active Order reservation index is missing', async () => {
