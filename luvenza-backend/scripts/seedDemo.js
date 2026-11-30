@@ -15,6 +15,7 @@ const Customization = require('../models/customization');
 const Order = require('../models/order');
 const Cart = require('../models/cart');
 const Wishlist = require('../models/wishlist');
+const { assertScopedDemoUser } = require('./provisionAcademicDemoDatabase');
 
 const DEMO_PASSWORD = process.env.DEMO_SEED_PASSWORD;
 const objectId = (number) => new mongoose.Types.ObjectId((0x670000000000000000000000n + BigInt(number)).toString(16).padStart(24, '0'));
@@ -57,6 +58,7 @@ async function run() {
     if (mongoose.connection.name !== 'luvenza_demo') {
         throw new Error('Connected database does not match the isolated luvenza_demo target.');
     }
+    await assertScopedDemoUser(mongoose.connection.db);
     const expectedCollections = [User, Category, Product, Collection, DesignComponent, Template,
         Measurement, Customization, Order, Cart, Wishlist].map(model => model.collection.collectionName);
     const existingCollections = new Set((await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray())
@@ -113,13 +115,13 @@ async function run() {
     const components = [
         { name: 'Mulberry Silk', type: 'fabric', description: 'Smooth silk blend with a soft sheen.', additionalCost: 1200, isAvailable: true },
         { name: 'Antique Gold', type: 'color', description: 'Warm gold tone for festive accents.', additionalCost: 350, isAvailable: true },
-        { name: 'Three-quarter Sleeve', type: 'sleeve', description: 'A versatile sleeve length with a clean finish.', additionalCost: 0, isAvailable: true }
+        { name: 'Bell sleeves', type: 'sleeve', description: 'A softly flared sleeve finish.', additionalCost: 0, isAvailable: true }
     ];
     for (let i = 0; i < 3; i++) await seedById(DesignComponent, ids.components[i], components[i]);
 
     const templates = [
-        { name: 'Ruby Occasion Dress', description: 'A clean base for personal finishing choices.', category: ids.categories[0], basePrice: 3290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Silk'], colors: ['Ruby', 'Oat'], sleeveStyles: ['Short', 'Three-quarter'], neckStyles: ['Round', 'V-neck'], patterns: ['Solid', 'Block print'] }, isActive: true },
-        { name: 'Oat Celebration Dress', description: 'A flowing silhouette ready for celebration.', category: ids.categories[1], basePrice: 6290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Silk', 'Chiffon'], colors: ['Oat', 'Emerald'], sleeveStyles: ['Short', 'Full'], neckStyles: ['Sweetheart', 'Round'], patterns: ['Embroidered', 'Floral'] }, isActive: true },
+        { name: 'Ruby Occasion Dress', description: 'A clean base for personal finishing choices.', category: ids.categories[0], basePrice: 3290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Silk'], colors: ['Ruby', 'Oat'], sleeveStyles: ['Short sleeves', 'Bell sleeves'], neckStyles: ['Round neck', 'V neck'], patterns: ['Solid', 'Fine stripes'] }, isActive: true },
+        { name: 'Oat Celebration Dress', description: 'A flowing silhouette ready for celebration.', category: ids.categories[1], basePrice: 6290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Silk', 'Linen'], colors: ['Oat', 'Emerald'], sleeveStyles: ['Short sleeves', 'Long sleeves'], neckStyles: ['Square neck', 'Round neck'], patterns: ['Botanical', 'Solid'] }, isActive: true },
         { name: 'Sand Everyday Trouser', description: 'An easy fit for everyday movement.', category: ids.categories[2], basePrice: 2290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Linen'], colors: ['Sand', 'Navy'], patterns: ['Solid', 'Stripe'] }, isActive: true }
     ];
     for (let i = 0; i < 3; i++) await seedById(Template, ids.templates[i], templates[i]);
@@ -132,9 +134,9 @@ async function run() {
     for (let i = 0; i < 3; i++) await seedById(Measurement, ids.measurements[i], { userId: ids.users.customers[i], ...measurements[i] });
 
     const customizations = [
-        { customizationName: 'Ruby Satin Occasion Dress', designOptions: { fabric: 'Mulberry silk', color: 'Ruby', sleeve: 'Three-quarter' }, status: 'pending_review', designerReview: {} },
-        { customizationName: 'Oat Celebration Dress', designOptions: { fabric: 'Silk', color: 'Oat', sleeve: 'Full', embroidery: 'Antique gold' }, status: 'approved', designerReview: { notes: 'Ready for tailoring.', suggestedFabric: 'Silk', estimatedCost: 7200, reviewedAt: new Date() }, assignedTailor: ids.users.tailor },
-        { customizationName: 'Sand Everyday Trouser', designOptions: { fabric: 'Cotton', color: 'Sand', sleeve: 'Short' }, status: 'in_progress', designerReview: { notes: 'Pattern is being prepared.', estimatedCost: 2490, reviewedAt: new Date() }, assignedTailor: ids.users.tailor }
+        { customizationName: 'Ruby Satin Occasion Dress', designOptions: { fabric: { name: 'Satin', visual: 'satin' }, color: { name: 'Ruby', hex: '#b72d37' }, neck: { name: 'V neck', visual: 'v' }, sleeve: { name: 'Bell sleeves', visual: 'bell' }, pattern: { name: 'Fine stripes', visual: 'stripes' }, embellishment: { name: 'Minimal', visual: 'minimal' }, buttons: { name: 'No buttons', visual: 'none' }, length: { name: 'Midi', visual: 'midi' }, silhouette: { name: 'A-line', visual: 'aline' } }, status: 'pending_review', designerReview: {} },
+        { customizationName: 'Oat Celebration Dress', designOptions: { fabric: { name: 'Silk', visual: 'silk' }, color: { name: 'Oat', hex: '#c6b898' }, neck: { name: 'Round neck', visual: 'round' }, sleeve: { name: 'Short sleeves', visual: 'short' }, pattern: { name: 'Solid', visual: 'solid' }, embellishment: { name: 'Pearl detail', visual: 'pearls' }, buttons: { name: 'Ivory buttons', visual: 'ivory' }, length: { name: 'Long', visual: 'long' }, silhouette: { name: 'Flared', visual: 'flared' } }, status: 'approved', designerReview: { notes: 'Ready for tailoring.', suggestedFabric: 'Silk', estimatedCost: 7200, reviewedAt: new Date() }, assignedTailor: ids.users.tailor },
+        { customizationName: 'Sand Everyday Trouser', designOptions: { fabric: { name: 'Cotton', visual: 'cotton' }, color: { name: 'Sand', hex: '#d6cdb9' }, pattern: { name: 'Solid', visual: 'solid' }, buttons: { name: 'Antique gold', visual: 'gold' }, length: { name: 'Long', visual: 'long' }, silhouette: { name: 'Straight', visual: 'straight' } }, status: 'in_progress', designerReview: { notes: 'Pattern is being prepared.', estimatedCost: 2490, reviewedAt: new Date() }, assignedTailor: ids.users.tailor }
     ];
     for (let i = 0; i < 3; i++) await seedById(Customization, ids.customizations[i], { userId: ids.users.customers[i], productId: ids.products[i], measurementId: ids.measurements[i], ...customizations[i] });
 

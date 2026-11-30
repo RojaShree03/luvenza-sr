@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: luvenza-api
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: luvenza-backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "1"
+      - key: FRONTEND_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_MAX_AMOUNT_PAISE
+        sync: false
+      - key: ALLOW_DEMO_SEED
+        value: "0"
