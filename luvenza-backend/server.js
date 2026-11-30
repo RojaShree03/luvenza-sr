@@ -42,11 +42,24 @@ const paymentWebhookRoutes = require("./routes/paymentWebhookRoutes");
 
 const app = express();
 
-const allowedFrontendOrigins = new Set(
-    (process.env.FRONTEND_URL || 'http://localhost:5173')
-        .split(',')
-        .map(origin => origin.trim())
-        .filter(Boolean)
+const parseAllowedFrontendOrigins = configured => new Set(
+    configured.split(',').map(value => value.trim()).filter(Boolean).map(value => {
+        let url;
+        try {
+            url = new URL(value);
+        } catch {
+            throw new Error('FRONTEND_URL must contain valid HTTP(S) origins.');
+        }
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password
+            || url.pathname !== '/' || url.search || url.hash) {
+            throw new Error('FRONTEND_URL must contain valid HTTP(S) origins.');
+        }
+        return url.origin;
+    })
+);
+
+const allowedFrontendOrigins = parseAllowedFrontendOrigins(
+    process.env.FRONTEND_URL?.trim() || 'http://localhost:5173'
 );
 
 app.use(cors({
@@ -105,4 +118,4 @@ const startServer = async()=>{
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer };
+module.exports = { app, startServer, parseAllowedFrontendOrigins };
