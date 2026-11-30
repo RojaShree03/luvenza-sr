@@ -7,6 +7,11 @@ if (process.env.LUVENZA_INTEGRATION_MODE === '1') {
     const mongoose = require('mongoose');
     require('./config/integrationConfig').configureMongooseForIntegration(mongoose);
 }
+if (process.env.DEMO_MODE === '1') {
+    const mongoose = require('mongoose');
+    mongoose.set('autoCreate', false);
+    mongoose.set('autoIndex', false);
+}
 
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -56,7 +61,6 @@ app.use(helmet());
 app.use(morgan("dev"));
 app.use(cookieParser());
 
-app.use('/api/tryon', require('./routes/tryonRoutes'));
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/users', userRoutes);

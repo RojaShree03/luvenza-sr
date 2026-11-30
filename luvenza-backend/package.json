@@ -8,10 +8,11 @@
     "main": "server.js",
     "scripts": {
         "test": "node --test",
-        "ai:setup": "node scripts/setupLocalTryon.js",
         "test:integration": "node --import ./integration-tests/bootstrap.js --test --test-concurrency=1 ./tests/payment.integration.js",
         "integration:provision": "node scripts/provisionIntegrationDatabase.js",
         "integration:verify": "node scripts/verifyIntegrationDatabase.js",
+        "demo:provision": "node scripts/provisionAcademicDemoDatabase.js",
+        "demo:verify": "node scripts/provisionAcademicDemoDatabase.js --verify",
         "integration:fixture": "node scripts/createIntegrationCheckoutFixture.js",
         "integration:manual-checkout": "node scripts/runManualIntegrationCheckout.js",
         "start:integration": "node server.integration.js",
@@ -30,7 +31,6 @@
         "jsonwebtoken": "^9.0.3",
         "mongoose": "^9.12.2",
         "morgan": "^1.12.1",
-        "multer": "^2.5.0",
         "nodemailer": "^10.6.0",
         "nodemon": "^3.1.11",
         "razorpay": "^2.9.8"

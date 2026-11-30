@@ -64,7 +64,7 @@ export function ProductDetails() {
         <button className="btn-primary" onClick={() => addProduct(product, size, setMessage, setError)}><ShoppingBag size={16}/> Add to bag</button>
         {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}{error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
         <Link className="block text-sm font-semibold text-plum-700" to={`/app/customizations?productId=${product._id}`}>Personalize this design →</Link>
-        <Link className="btn-secondary" to={`/app/try-on?productId=${product._id}`}>Visit the virtual fitting room</Link>
+        <Link className="btn-secondary" to={`/app/try-on?productId=${product._id}`}>View saved designs</Link>
         <p className="text-xs leading-5 text-stone-500">Editorial demo imagery. Final fabric, construction and fit are confirmed with the studio.</p>
       </div>
     </article>

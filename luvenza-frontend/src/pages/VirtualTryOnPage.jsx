@@ -1,29 +1,82 @@
-import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import LocalTryOn from "../components/LocalTryOn";
-import api, { getErrorMessage } from "../services/api";
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowRight, CircleAlert, Ruler, ScanLine } from 'lucide-react';
+import api, { getErrorMessage } from '../services/api';
+import { buildDesignChoices } from '../data/designOptions.mjs';
+import GarmentPreview from '../components/GarmentPreview';
+import './SavedDesignPreview.css';
+
+const unpack = response => response?.data?.data ?? response?.data ?? {};
 
 export default function VirtualTryOnPage() {
   const [params] = useSearchParams();
-  const [designs, setDesigns] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [designs, setDesigns] = useState([]), [profiles, setProfiles] = useState([]), [products, setProducts] = useState([]);
+  const [designId, setDesignId] = useState(params.get('customizationId') || ''), [productId, setProductId] = useState(params.get('productId') || ''), [measurementId, setMeasurementId] = useState('');
+  const [loading, setLoading] = useState(true), [error, setError] = useState('');
+
   useEffect(() => {
-    const request = new AbortController();
-    Promise.all([api.get("/customizations", { signal: request.signal }), api.get("/products?catalogue=storefront", { signal: request.signal })])
-      .then(([designResponse, productResponse]) => {
-        const d = designResponse.data?.data ?? designResponse.data;
-        const p = productResponse.data?.data ?? productResponse.data;
-        setDesigns(Array.isArray(d) ? d : d.customizations || []);
-        setProducts(Array.isArray(p) ? p : p.products || []);
-      }).catch(reason => { if (!request.signal.aborted) setError(getErrorMessage(reason)); })
-      .finally(() => { if (!request.signal.aborted) setLoading(false); });
-    return () => request.abort();
-  }, []);
-  return <div className="space-y-7">
-    <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[.2em] text-plum-600">The virtual fitting room</p><h1 className="mt-3 font-display text-4xl text-plum-950 md:text-5xl">See a new possibility.</h1><p className="mt-4 max-w-xl text-sm leading-6 text-stone-600">Your photo. Your chosen garment. A locally generated preview to help you picture the look.</p></div><Link to="/app/customizations" className="btn-secondary">Create a saved design</Link></div>
-    {error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
-    {loading ? <p role="status" className="panel p-8 text-stone-600">Preparing your fitting room…</p> : <LocalTryOn designs={designs} products={products} initialProductId={params.get("productId") || ""} initialCustomizationId={params.get("customizationId") || ""}/>}
+    const controller = new AbortController();
+    Promise.all([
+      api.get('/customizations', { signal: controller.signal }),
+      api.get('/measurements', { signal: controller.signal }),
+      api.get('/products?catalogue=storefront', { signal: controller.signal })
+    ]).then(([d, m, p]) => {
+      const designData = unpack(d), measurementData = unpack(m), productData = unpack(p);
+      const saved = Array.isArray(designData) ? designData : designData.customizations || [];
+      const measurementProfiles = Array.isArray(measurementData) ? measurementData : measurementData.measurements || [];
+      const catalogue = Array.isArray(productData) ? productData : productData.products || [];
+      setDesigns(saved); setProfiles(measurementProfiles); setProducts(catalogue);
+      const requested = saved.find(item => String(item._id) === String(params.get('customizationId') || ''));
+      const first = requested || saved.find(item => String(item.productId?._id || item.productId) === String(params.get('productId') || '')) || saved[0];
+      if (first) { setDesignId(String(first._id)); setProductId(String(first.productId?._id || first.productId || '')); setMeasurementId(String(first.measurementId?._id || first.measurementId || '')); }
+      else if (measurementProfiles[0]) setMeasurementId(String(measurementProfiles[0]._id));
+    }).catch(reason => { if (!controller.signal.aborted) setError(getErrorMessage(reason)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [params]);
+
+  const selectedDesign = designs.find(item => String(item._id) === String(designId));
+  const selectedProductId = selectedDesign ? String(selectedDesign.productId?._id || selectedDesign.productId || '') : productId;
+  const product = selectedDesign?.productId && typeof selectedDesign.productId === 'object'
+    ? selectedDesign.productId : products.find(item => String(item._id) === selectedProductId);
+  const profile = profiles.find(item => String(item._id) === String(measurementId)) || (selectedDesign?.measurementId && typeof selectedDesign.measurementId === 'object' ? selectedDesign.measurementId : null);
+  const choices = useMemo(() => {
+    if (selectedDesign?.designOptions) return selectedDesign.designOptions;
+    return Object.fromEntries(Object.entries(buildDesignChoices([], product)).map(([key, options]) => [key, options[0]]));
+  }, [selectedDesign, product]);
+
+  function selectDesign(id) {
+    const next = designs.find(item => String(item._id) === String(id)); setDesignId(id);
+    if (next) { const nextProduct = next.productId?._id || next.productId; setProductId(String(nextProduct || '')); setMeasurementId(String(next.measurementId?._id || next.measurementId || '')); }
+  }
+
+  return <div className="virtual-fitting-room">
+    <header className="virtual-fitting-heading"><div><p className="virtual-fitting-eyebrow"><ScanLine size={14}/> SAVED DESIGN</p><h1>Your design.<br/><em>In every detail.</em></h1><p>Revisit your saved garment choices and measurement profile.</p></div><Link to={selectedDesign ? `/app/customizations?productId=${selectedProductId}` : '/app/customizations'} className="virtual-fitting-cta">{selectedDesign ? 'Edit this design' : 'Create a design'} <ArrowRight size={16}/></Link></header>
+    {error && <p role="alert" className="virtual-fitting-error"><CircleAlert size={17}/>{error}</p>}
+    {loading ? <div role="status" className="virtual-fitting-loading">Loading your saved design…</div> : <>
+      <div className="virtual-fitting-layout">
+        <aside className="virtual-fitting-controls">
+          <p className="virtual-fitting-step">YOUR LOOK</p>
+          <label className="field-label" htmlFor="fitting-design">Saved design</label>
+          <select id="fitting-design" className="field" value={designId} onChange={event => selectDesign(event.target.value)}>
+            <option value="">Choose a saved design</option>{designs.map(item => <option key={item._id} value={item._id}>{item.customizationName || item.productId?.productName || 'Custom design'}</option>)}
+          </select>
+          {!designs.length && <p className="virtual-fitting-note">Save a design in your atelier to return to its exact colours, fabric and shape.</p>}
+          {product && <div className="virtual-fitting-product"><img src={product.image || '/images/catalogue/oat-dress.jpg'} alt={product.imageAlt || product.productName} /><div><strong>{product.productName}</strong><span>{product.category}</span></div></div>}
+          {selectedDesign && <dl className="virtual-fitting-details">{['fabric', 'color', 'neck', 'sleeve', 'pattern', 'embellishment', 'buttons', 'length', 'silhouette'].map(key => selectedDesign.designOptions?.[key]?.name && <div key={key}><dt>{key === 'color' ? 'Colour' : key.charAt(0).toUpperCase() + key.slice(1)}</dt><dd>{selectedDesign.designOptions[key].name}</dd></div>)}</dl>}
+          <div className="virtual-fitting-rule"/>
+          <p className="virtual-fitting-step"><Ruler size={14}/> YOUR MEASUREMENTS</p>
+          <label className="field-label" htmlFor="fitting-profile">Measurement profile</label>
+          <select id="fitting-profile" className="field" value={measurementId} onChange={event => setMeasurementId(event.target.value)}>
+            <option value="">Use the sample form</option>{profiles.map(item => <option key={item._id} value={item._id}>{item.profileName}</option>)}
+          </select>
+          {profile && <div className="virtual-fitting-measures">{['height', 'bust', 'waist', 'hip'].map(key => profile.measurements?.[key] && <div key={key}><span>{key}</span><b>{profile.measurements[key]} <small>{profile.measurements.unit === 'inches' ? 'in' : 'cm'}</small></b></div>)}</div>}
+          {!profiles.length && <p className="virtual-fitting-note">Save a size or custom profile to see its effect on your garment silhouette. <Link to="/app/measurements">Add measurements <ArrowRight size={12}/></Link></p>}
+          <Link to="/app/measurements" className="virtual-fitting-manage">Manage measurement profiles <ArrowRight size={13}/></Link>
+        </aside>
+        <section className="virtual-fitting-preview" aria-label="Saved garment design preview"><div className="saved-garment-stage"><GarmentPreview category={product?.category || 'dress'} choices={choices || {}} measurements={profile?.measurements || {}}/></div><p className="saved-garment-caption">Illustrative design preview. Final fabric and construction may vary.</p></section>
+      </div>
+      <p className="virtual-fitting-footnote">Your saved options and measurement profile are shown for reference. Final fabric and construction may vary.</p>
+    </>}
   </div>;
 }

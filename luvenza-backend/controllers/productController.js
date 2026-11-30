@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 
 // Allowed product fields
 const productFields = [
-    'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors', 'tryOnImage', 'tryOnCategory',
+    'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors',
     'productName',
     'rating',
     'reviewCount',
@@ -188,7 +188,7 @@ const patchProduct = async (req, res) => {
 
         // Allow only predefined product fields
         const allowedFields = [
-            'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors', 'tryOnImage', 'tryOnCategory',
+            'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors',
             'productName',
             'rating',
             'reviewCount',

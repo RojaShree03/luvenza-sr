@@ -1,6 +1,8 @@
 require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
+mongoose.set('autoCreate', false);
+mongoose.set('autoIndex', false);
 
 const User = require('../models/user');
 const Category = require('../models/category');
@@ -14,7 +16,7 @@ const Order = require('../models/order');
 const Cart = require('../models/cart');
 const Wishlist = require('../models/wishlist');
 
-const DEMO_PASSWORD = 'LuvenzaDemo2026!';
+const DEMO_PASSWORD = process.env.DEMO_SEED_PASSWORD;
 const objectId = (number) => new mongoose.Types.ObjectId((0x670000000000000000000000n + BigInt(number)).toString(16).padStart(24, '0'));
 
 async function seedById(Model, id, data) {
@@ -35,10 +37,33 @@ async function run() {
     if (process.env.NODE_ENV === 'production') {
         throw new Error('Demo seeding is disabled when NODE_ENV=production.');
     }
+    if (process.env.ACADEMIC_DEMO_DB_WRITE_APPROVED !== '1') {
+        throw new Error('Set ACADEMIC_DEMO_DB_WRITE_APPROVED=1 only after explicit approval for luvenza_demo writes.');
+    }
+    if (typeof DEMO_PASSWORD !== 'string' || DEMO_PASSWORD.length < 16) {
+        throw new Error('DEMO_SEED_PASSWORD must be configured with at least 16 characters.');
+    }
+    let uriDatabase = '';
+    try {
+        uriDatabase = decodeURIComponent(new URL(process.env.MONGODB_URI).pathname.split('/').filter(Boolean)[0] || '');
+    } catch {
+        throw new Error('MONGODB_URI must target the isolated luvenza_demo database.');
+    }
+    if (uriDatabase !== 'luvenza_demo') {
+        throw new Error('Demo seeding is allowed only for the isolated luvenza_demo database.');
+    }
 
     await mongoose.connect(process.env.MONGODB_URI);
-    if (/(^|[-_])(prod|production|live)([-_]|$)/i.test(mongoose.connection.name)) {
-        throw new Error('Demo seeding is disabled for production or live databases.');
+    if (mongoose.connection.name !== 'luvenza_demo') {
+        throw new Error('Connected database does not match the isolated luvenza_demo target.');
+    }
+    const expectedCollections = [User, Category, Product, Collection, DesignComponent, Template,
+        Measurement, Customization, Order, Cart, Wishlist].map(model => model.collection.collectionName);
+    const existingCollections = new Set((await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray())
+        .map(({ name }) => name));
+    const missingCollections = expectedCollections.filter(name => !existingCollections.has(name));
+    if (missingCollections.length) {
+        throw new Error('Demo database collections must be provisioned first: ' + missingCollections.join(', '));
     }
 
     const ids = {
@@ -65,23 +90,23 @@ async function run() {
     for (const user of users) await seedById(User, user._id, user);
 
     const categoryData = [
-        ['Bespoke Kurtas', 'Made-to-measure kurtas for everyday elegance.'],
-        ['Occasion Wear', 'Statement pieces for celebrations and events.'],
-        ['Modern Classics', 'Timeless silhouettes with contemporary details.']
+        ['Occasion Dresses', 'Thoughtful silhouettes for celebrations and special moments.'],
+        ['Modern Classics', 'Timeless shapes in a soft, versatile palette.'],
+        ['Tailored Trousers', 'Easy everyday shapes with a polished finish.']
     ];
     for (let i = 0; i < 3; i++) await seedById(Category, ids.categories[i], { name: categoryData[i][0], description: categoryData[i][1], isActive: true });
 
     const products = [
-        { productName: 'Mira Silk Kurta', rating: 4.8, reviewCount: 24, pricing: { newPrice: 3490, strikePrice: 4290, discountPercentage: 19 }, shortContent: ['Pure silk blend', 'Made to your measurements'], features: ['Soft silk blend', 'Hidden side pockets', 'Custom sleeve length'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 12, longDescription: 'A graceful silk-blend kurta tailored for a polished, comfortable fit.' },
-        { productName: 'Aarohi Festive Set', rating: 4.9, reviewCount: 18, pricing: { newPrice: 5890, strikePrice: 6990, discountPercentage: 16 }, shortContent: ['Festive embroidered set', 'Choose your preferred details'], features: ['Hand-finished embroidery', 'Lined bodice', 'Custom colour options'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 8, longDescription: 'A celebration-ready set with delicate embroidery and a tailored silhouette.' },
-        { productName: 'Nila Everyday Tunic', rating: 4.6, reviewCount: 31, pricing: { newPrice: 2490, strikePrice: 2990, discountPercentage: 17 }, shortContent: ['Breathable cotton', 'Easy everyday fit'], features: ['Cotton fabric', 'Side slits', 'Machine washable'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 20, longDescription: 'A versatile cotton tunic designed for relaxed everyday wear.' }
+        { productName: 'The Ruby Satin Dress', catalogueVisibility: 'storefront', image: '/images/catalogue/ruby-satin.jpg', imageAlt: 'Ruby satin occasion dress', category: 'dress', colors: [{ name: 'Ruby', hex: '#b72d37' }], rating: 4.8, reviewCount: 24, pricing: { newPrice: 3490, strikePrice: 4290, discountPercentage: 19 }, shortContent: ['A fluid occasion silhouette', 'Customize the finishing details'], features: ['Smooth satin finish', 'Made to your measurements', 'Choose your preferred details'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 12, longDescription: 'A fluid ruby occasion dress styled for a polished, comfortable fit.' },
+        { productName: 'The Oat Atelier Dress', catalogueVisibility: 'storefront', image: '/images/catalogue/oat-dress.jpg', imageAlt: 'Oat-coloured atelier dress', category: 'dress', colors: [{ name: 'Oat', hex: '#c6b898' }], rating: 4.9, reviewCount: 18, pricing: { newPrice: 5890, strikePrice: 6990, discountPercentage: 16 }, shortContent: ['A sculptural neutral silhouette', 'Choose your preferred details'], features: ['Soft neutral palette', 'Lined bodice', 'Custom colour options'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 8, longDescription: 'A sculptural neutral dress with wrap details and an easy, tailored silhouette.' },
+        { productName: 'The Sand Everyday Trouser', catalogueVisibility: 'storefront', image: '/images/catalogue/sand-trousers.jpg', imageAlt: 'Sand-coloured everyday trousers', category: 'trousers', colors: [{ name: 'Sand', hex: '#d6cdb9' }], rating: 4.6, reviewCount: 31, pricing: { newPrice: 2490, strikePrice: 2990, discountPercentage: 17 }, shortContent: ['A relaxed everyday shape', 'Made for comfortable movement'], features: ['Soft cotton feel', 'Easy straight leg', 'Adjustable fit'], availableSizes: ['XS', 'S', 'M', 'L', 'XL'], initialQuantity: 20, longDescription: 'An easy ankle-length trouser with a relaxed leg and a clean everyday finish.' }
     ];
     for (let i = 0; i < 3; i++) await seedById(Product, ids.products[i], products[i]);
 
     const collections = [
-        { name: 'Silk Edit', description: 'A curated selection of elegant silk looks.', coverImage: 'https://images.unsplash.com/photo-1610030469983-98e550d6193c?auto=format&fit=crop&w=1200&q=80', images: [], category: ids.categories[0], isActive: true },
-        { name: 'Celebration Studio', description: 'Tailored occasion wear for your special moments.', coverImage: 'https://images.unsplash.com/photo-1617627143750-d86bc21e42bb?auto=format&fit=crop&w=1200&q=80', images: [], category: ids.categories[1], isActive: true },
-        { name: 'Everyday Form', description: 'Comfortable shapes made with care.', coverImage: 'https://images.unsplash.com/photo-1583391733956-6c78276477e1?auto=format&fit=crop&w=1200&q=80', images: [], category: ids.categories[2], isActive: true }
+        { name: 'Ruby Occasion Edit', description: 'A curated selection of fluid occasion silhouettes.', coverImage: '/images/catalogue/ruby-satin.jpg', images: [], category: ids.categories[0], isActive: true },
+        { name: 'Oat Atelier', description: 'Sculptural neutral pieces for thoughtful dressing.', coverImage: '/images/catalogue/oat-dress.jpg', images: [], category: ids.categories[1], isActive: true },
+        { name: 'Everyday Form', description: 'Comfortable shapes made with care.', coverImage: '/images/catalogue/sand-trousers.jpg', images: [], category: ids.categories[2], isActive: true }
     ];
     for (let i = 0; i < 3; i++) await seedById(Collection, ids.collections[i], collections[i]);
 
@@ -93,9 +118,9 @@ async function run() {
     for (let i = 0; i < 3; i++) await seedById(DesignComponent, ids.components[i], components[i]);
 
     const templates = [
-        { name: 'Classic Straight Kurta', description: 'A clean straight-cut base for personal styling.', category: ids.categories[0], basePrice: 3290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Silk'], colors: ['Plum', 'Indigo'], sleeveStyles: ['Short', 'Three-quarter'], neckStyles: ['Round', 'V-neck'], patterns: ['Solid', 'Block print'] }, isActive: true },
-        { name: 'Festive Anarkali', description: 'A flowing silhouette ready for celebration.', category: ids.categories[1], basePrice: 6290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Silk', 'Chiffon'], colors: ['Ruby', 'Emerald'], sleeveStyles: ['Short', 'Full'], neckStyles: ['Sweetheart', 'Round'], patterns: ['Embroidered', 'Floral'] }, isActive: true },
-        { name: 'Relaxed Everyday Tunic', description: 'A relaxed fit for easy everyday wear.', category: ids.categories[2], basePrice: 2290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Linen'], colors: ['Sage', 'Navy'], sleeveStyles: ['Short', 'Three-quarter'], neckStyles: ['Round', 'Split'], patterns: ['Solid', 'Stripe'] }, isActive: true }
+        { name: 'Ruby Occasion Dress', description: 'A clean base for personal finishing choices.', category: ids.categories[0], basePrice: 3290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Silk'], colors: ['Ruby', 'Oat'], sleeveStyles: ['Short', 'Three-quarter'], neckStyles: ['Round', 'V-neck'], patterns: ['Solid', 'Block print'] }, isActive: true },
+        { name: 'Oat Celebration Dress', description: 'A flowing silhouette ready for celebration.', category: ids.categories[1], basePrice: 6290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Silk', 'Chiffon'], colors: ['Oat', 'Emerald'], sleeveStyles: ['Short', 'Full'], neckStyles: ['Sweetheart', 'Round'], patterns: ['Embroidered', 'Floral'] }, isActive: true },
+        { name: 'Sand Everyday Trouser', description: 'An easy fit for everyday movement.', category: ids.categories[2], basePrice: 2290, availableSizes: ['XS', 'S', 'M', 'L', 'XL'], designOptions: { fabric: ['Cotton', 'Linen'], colors: ['Sand', 'Navy'], patterns: ['Solid', 'Stripe'] }, isActive: true }
     ];
     for (let i = 0; i < 3; i++) await seedById(Template, ids.templates[i], templates[i]);
 
@@ -107,16 +132,16 @@ async function run() {
     for (let i = 0; i < 3; i++) await seedById(Measurement, ids.measurements[i], { userId: ids.users.customers[i], ...measurements[i] });
 
     const customizations = [
-        { customizationName: 'Plum Silk Kurta', designOptions: { fabric: 'Mulberry silk', color: 'Plum', sleeve: 'Three-quarter' }, status: 'pending_review', designerReview: {} },
-        { customizationName: 'Aarohi Wedding Set', designOptions: { fabric: 'Silk', color: 'Ruby', sleeve: 'Full', embroidery: 'Antique gold' }, status: 'approved', designerReview: { notes: 'Ready for tailoring.', suggestedFabric: 'Silk', estimatedCost: 7200, reviewedAt: new Date() }, assignedTailor: ids.users.tailor },
-        { customizationName: 'Nila Sage Tunic', designOptions: { fabric: 'Cotton', color: 'Sage', sleeve: 'Short' }, status: 'in_progress', designerReview: { notes: 'Pattern is being prepared.', estimatedCost: 2490, reviewedAt: new Date() }, assignedTailor: ids.users.tailor }
+        { customizationName: 'Ruby Satin Occasion Dress', designOptions: { fabric: 'Mulberry silk', color: 'Ruby', sleeve: 'Three-quarter' }, status: 'pending_review', designerReview: {} },
+        { customizationName: 'Oat Celebration Dress', designOptions: { fabric: 'Silk', color: 'Oat', sleeve: 'Full', embroidery: 'Antique gold' }, status: 'approved', designerReview: { notes: 'Ready for tailoring.', suggestedFabric: 'Silk', estimatedCost: 7200, reviewedAt: new Date() }, assignedTailor: ids.users.tailor },
+        { customizationName: 'Sand Everyday Trouser', designOptions: { fabric: 'Cotton', color: 'Sand', sleeve: 'Short' }, status: 'in_progress', designerReview: { notes: 'Pattern is being prepared.', estimatedCost: 2490, reviewedAt: new Date() }, assignedTailor: ids.users.tailor }
     ];
     for (let i = 0; i < 3; i++) await seedById(Customization, ids.customizations[i], { userId: ids.users.customers[i], productId: ids.products[i], measurementId: ids.measurements[i], ...customizations[i] });
 
     const orderData = [
-        { customerId: ids.users.customers[0], customizationId: ids.customizations[0], totalAmount: 3490, status: 'placed' },
-        { customerId: ids.users.customers[1], customizationId: ids.customizations[1], assignedTailor: ids.users.tailor, totalAmount: 7200, status: 'tailoring' },
-        { customerId: ids.users.customers[2], customizationId: ids.customizations[2], assignedTailor: ids.users.tailor, assignedDeliveryPartner: ids.users.delivery, totalAmount: 2490, status: 'out_for_delivery', deliveryDetails: { pickedUpAt: new Date(), deliveryAddress: '3 Boutique Lane, Bengaluru', trackingNote: 'On the way to the customer.' }, activityHistory: [{ performedBy: ids.users.delivery, role: 'deliver_partner', action: 'out_for_delivery', description: 'Demo order is out for delivery.' }] }
+        { customerId: ids.users.customers[0], customizationId: ids.customizations[0], items: [{ productId: ids.products[0], customizationId: ids.customizations[0], productName: 'The Ruby Satin Dress', quantity: 1, selectedSize: 'M', unitPrice: 3490, itemTotal: 3490 }], totalAmount: 3490, status: 'Pending' },
+        { customerId: ids.users.customers[1], customizationId: ids.customizations[1], assignedTailor: ids.users.tailor, items: [{ productId: ids.products[1], customizationId: ids.customizations[1], productName: 'The Oat Atelier Dress', quantity: 1, selectedSize: 'S', unitPrice: 7200, itemTotal: 7200 }], totalAmount: 7200, status: 'In_Production' },
+        { customerId: ids.users.customers[2], customizationId: ids.customizations[2], assignedTailor: ids.users.tailor, assignedDeliveryPartner: ids.users.delivery, items: [{ productId: ids.products[2], customizationId: ids.customizations[2], productName: 'The Sand Everyday Trouser', quantity: 1, selectedSize: 'L', unitPrice: 2490, itemTotal: 2490 }], totalAmount: 2490, status: 'Out_For_Delivery', deliveryDetails: { pickedUpAt: new Date(), deliveryAddress: '3 Boutique Lane, Bengaluru', trackingNote: 'On the way to the customer.' }, activityHistory: [{ performedBy: ids.users.delivery, role: 'deliver_partner', action: 'out_for_delivery', description: 'Synthetic demo order is out for delivery.' }] }
     ];
     for (let i = 0; i < 3; i++) await seedById(Order, ids.orders[i], { ...orderData[i], payment: { status: 'not_started', currency: 'INR' } });
 
@@ -131,8 +156,7 @@ async function run() {
     const names = ['users (includes dashboard roles)', 'categories', 'products', 'collections', 'design components', 'templates', 'measurements', 'customizations', 'orders', 'carts', 'wishlists'];
     console.log('Luvenza demo data is ready:');
     names.forEach((name, index) => console.log(`  ${name}: ${seededCounts[index]}`));
-    console.log(`Demo login password: ${DEMO_PASSWORD}`);
-    console.log('Demo logins: admin@luvenza.demo, customer1@luvenza.demo, customer2@luvenza.demo, customer3@luvenza.demo, tailor@luvenza.demo, delivery@luvenza.demo');
+    console.log('Synthetic demo logins are ready; account emails and password are documented for the demo owner.');
 }
 
 run()

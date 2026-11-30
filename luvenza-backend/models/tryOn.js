@@ -1,27 +1,7 @@
 const mongoose = require('mongoose');
 
-const generatedPreviewSchema = new mongoose.Schema(
-    {
-        designConfiguration: {
-            type: mongoose.Schema.Types.Mixed,
-            required: true
-        },
-
-        previewImage: {
-            type: String,
-            required: true
-        },
-
-        generatedAt: {
-            type: Date,
-            default: Date.now
-        }
-    },
-    {
-        _id: true
-    }
-);
-
+// Retained for the legacy collection identity and ownership index used by the
+// isolated demo provisioning contract. Historical documents are not migrated.
 const tryOnSchema = new mongoose.Schema(
     {
         customerId: {
@@ -36,21 +16,6 @@ const tryOnSchema = new mongoose.Schema(
             required: true
         },
 
-        generationCount: {
-            type: Number,
-            default: 0,
-            min: 0
-        },
-
-        maxGenerations: {
-            type: Number,
-            default: 3
-        },
-
-        generatedPreviews: {
-            type: [generatedPreviewSchema],
-            default: []
-        }
     },
     {
         timestamps: true,

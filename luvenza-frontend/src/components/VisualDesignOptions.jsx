@@ -8,6 +8,7 @@ function OptionArt({ type, option, category }) {
   if (type === 'fabric') return <div className={`studio-fabric studio-fabric-${option.visual}`}><span/></div>;
   if (type === 'pattern') return <div className={`studio-pattern studio-pattern-${option.visual}`} />;
   if (type === 'embellishment') return <svg viewBox="0 0 120 70" aria-hidden="true"><path d="M10 48Q60 60 110 48" stroke="#bd9b81" fill="none"/>{option.visual === 'pearls' ? [30, 60, 90].map(x => <circle cx={x} cy="30" r="7" key={x} fill="#f4eddf" stroke="#bfa682"/>) : option.visual === 'embroidery' ? <path d="M43 54Q49 19 77 12M52 38Q23 33 37 22Q56 21 52 38M58 28Q84 31 83 15Q64 12 58 28" fill="none" stroke="#946c5d" strokeWidth="2"/> : <path d="M30 22H90M30 27H90" stroke="#baa8aa" strokeWidth="1"/>}</svg>;
+  if (type === 'buttons') return <span className={`studio-button-sample studio-button-${option.visual}`} aria-hidden="true"><i/><i/><i/></span>;
   const choices = { [type]: option, color: { name: 'Ivory', hex: '#d2bba9' } };
   return <GarmentPreview category={type === 'length' ? category || 'dress' : 'top'} choices={choices} miniature focus={type} />;
 }

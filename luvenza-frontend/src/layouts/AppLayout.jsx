@@ -18,7 +18,7 @@ const roleMenus = {
   ]
 };
 
-const shoppingLinks = [["Home", "/"], ["Shop", "/app/shop"], ["Customize", "/app/customizations"], ["Virtual Try-On", "/app/try-on"], ["Wishlist", "/app/wishlist"], ["Shopping Bag", "/app/cart"], ["My Orders", "/app/orders"], ["My Measurements", "/app/measurements"], ["Profile", "/app/profile"]];
+const shoppingLinks = [["Home", "/"], ["Shop", "/app/shop"], ["Customize", "/app/customizations"], ["Saved Designs", "/app/try-on"], ["Wishlist", "/app/wishlist"], ["Shopping Bag", "/app/cart"], ["My Orders", "/app/orders"], ["My Measurements", "/app/measurements"], ["Profile", "/app/profile"]];
 
 function CustomerShoppingLayout({ user, onSignOut }) {
   const [expanded, setExpanded] = useState(false);

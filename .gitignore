@@ -4,7 +4,7 @@ node_modules
 .env.integration.local
 !.env.integration.example
 
-# Local secrets and inference runtime (keep only safe environment templates).
+# Local secrets and retained development artifacts (keep only safe templates).
 .env.*
 !.env.example
 !.env.integration.example
@@ -19,17 +19,9 @@ __pycache__/
 *.pth
 **/weights/
 **/uploads/
-**/inference.lock
-**/luvenza-photo-*
-**/luvenza-vton-*/
-artifacts/ui-review/local-tryon*.jpg
-artifacts/ui-review/tryon-*.png
-artifacts/acceptance-private/
-
-# Generated evidence, local caches and temporary inference output stay local.
+# Generated evidence, uploads, local caches and private output stay local.
 artifacts/
 **/generated-images/
-**/tryon-results/
 env/
 .virtualenv/
 **/.cache/

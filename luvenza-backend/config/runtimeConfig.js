@@ -20,6 +20,22 @@ const validateRuntimeConfig = (env = process.env) => {
         missing.push('RAZORPAY_KEY_SECRET');
     }
 
+    const demoMode = env.DEMO_MODE === '1';
+    if (demoMode) {
+        let databaseName = '';
+        try {
+            databaseName = decodeURIComponent(new URL(mongodbUri).pathname.split('/').filter(Boolean)[0] || '');
+        } catch {
+            // The regular required-configuration checks report a missing URI without leaking it.
+        }
+        if (databaseName !== 'luvenza_demo') {
+            missing.push('MONGODB_URI (must target luvenza_demo when DEMO_MODE=1)');
+        }
+        if (typeof env.RAZORPAY_KEY_ID === 'string' && !env.RAZORPAY_KEY_ID.trim().startsWith('rzp_test_')) {
+            missing.push('RAZORPAY_KEY_ID (Test Mode required when DEMO_MODE=1)');
+        }
+    }
+
     const maxAmountPaise = Number(env.RAZORPAY_MAX_AMOUNT_PAISE);
     if (!Number.isSafeInteger(maxAmountPaise) || maxAmountPaise < 100) {
         missing.push('RAZORPAY_MAX_AMOUNT_PAISE (integer >= 100)');
@@ -32,6 +48,7 @@ const validateRuntimeConfig = (env = process.env) => {
         port,
         host: integrationMode ? integrationConfig.host : (env.HOST?.trim() || undefined),
         integrationMode,
+        demoMode,
         mongodbUri: mongodbUri.trim(),
         razorpayKeyId: env.RAZORPAY_KEY_ID.trim(),
         razorpayKeySecret: env.RAZORPAY_KEY_SECRET.trim(),

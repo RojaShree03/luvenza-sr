@@ -24,13 +24,12 @@ test('photo colour wins when it shares a name with the design palette', () => {
   assert.equal(choices.color.filter(item => item.name.toLowerCase() === 'burgundy').length, 1);
   assert.equal(choices.color[0].hex, '#5b2032');
 });
-test('unsupported published necklines and sleeves are retained without a fictitious preview mapping', () => {
+test('unsupported published necklines and sleeves are omitted instead of offering a nonvisual choice', () => {
   const choices = buildDesignChoices([{ _id: 'studio-neck', type: 'neck', name: 'Mandarin collar' }, { _id: 'studio-sleeve', type: 'sleeve', name: 'Flutter sleeve' }]);
-  assert.equal(choices.neck[0].visual, undefined);
-  assert.equal(choices.sleeve[0].visual, undefined);
-  const saved = persistedDesignOptions({ neck: choices.neck[0], sleeve: choices.sleeve[0] }, '');
-  assert.deepEqual(saved.neck, { name: 'Mandarin collar', componentId: 'studio-neck' });
-  assert.deepEqual(saved.sleeve, { name: 'Flutter sleeve', componentId: 'studio-sleeve' });
+  assert.ok(!choices.neck.some(option => option.name === 'Mandarin collar'));
+  assert.ok(!choices.sleeve.some(option => option.name === 'Flutter sleeve'));
+  assert.ok(choices.neck.every(option => option.visual));
+  assert.ok(choices.sleeve.every(option => option.visual));
 });
 test('local preferences never invent a component identity or additional price', () => {
   const choices = buildDesignChoices([]);
@@ -40,4 +39,21 @@ test('local preferences never invent a component identity or additional price', 
   assert.equal(persisted.length.name, 'Long');
   assert.equal(JSON.stringify(persisted).includes('additionalCost'), false);
   assert.equal(optionVisual('sleeve', 'Long sleeves'), 'long');
+  assert.equal(optionVisual('sleeve', 'Puff sleeves'), 'puff');
+  assert.equal(optionVisual('sleeve', 'Bell sleeves'), 'bell');
+  assert.equal(optionVisual('sleeve', 'Cap sleeves'), 'cap');
+  assert.equal(optionVisual('sleeve', 'Fitted sleeves'), 'fitted');
+});
+
+test('saved designs retain the selected garment silhouette for SVG reconstruction', () => {
+  const choices = buildDesignChoices([]);
+  const persisted = persistedDesignOptions({
+    fabric: choices.fabric[0],
+    sleeve: choices.sleeve.find(option => option.visual === 'bell'),
+    silhouette: { name: 'A-line', visual: 'aline' },
+    length: choices.length[1]
+  }, '');
+  assert.deepEqual(persisted.silhouette, { name: 'A-line', visual: 'aline' });
+  assert.equal(persisted.sleeve.visual, 'bell');
+  assert.equal(persisted.length.visual, 'midi');
 });
