@@ -60,7 +60,7 @@ async function duplicatePreflight(db, existingCollections) {
 }
 
 async function verifyCollectionContracts(db) {
-    const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name));
+    const existing = new Set((await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray()).map(({ name }) => name));
     const results = {};
     for (const collectionName of REQUIRED_COLLECTIONS) {
         if (!existing.has(collectionName)) {
@@ -80,13 +80,13 @@ async function verifyCollectionContracts(db) {
 }
 
 function assertDemoUri(uri) {
-    let databaseName = '';
+    let databasePath = '';
     try {
-        databaseName = decodeURIComponent(new URL(uri).pathname.split('/').filter(Boolean)[0] || '');
+        databasePath = decodeURIComponent(new URL(uri).pathname);
     } catch {
         throw new Error('ACADEMIC_DEMO_MONGODB_URI must be a valid MongoDB URI for luvenza_demo.');
     }
-    if (databaseName !== targetDatabase) {
+    if (databasePath !== `/${targetDatabase}`) {
         throw new Error('Provisioning is restricted to the luvenza_demo database.');
     }
 }
@@ -100,7 +100,7 @@ async function assertScopedDemoUser(db) {
 }
 
 async function provision(db) {
-    const existingCollections = new Set((await db.listCollections({}, { nameOnly: true }).toArray())
+    const existingCollections = new Set((await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray())
         .map(({ name }) => name));
     const duplicates = await duplicatePreflight(db, existingCollections);
     if (!duplicates.ready) {
@@ -193,7 +193,7 @@ async function main() {
             const db = mongoose.connection.db;
             const collections = await verifyCollectionContracts(db);
             const duplicates = await duplicatePreflight(db,
-                new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name)));
+                new Set((await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray()).map(({ name }) => name)));
             const checkout = await verifyCheckoutIndex(db.collection('orders')).then(() => true, () => false);
             const paymentsAndWebhook = await verifyPaymentIndexes(
                 db.collection('payments'), db.collection('paymentwebhookevents')

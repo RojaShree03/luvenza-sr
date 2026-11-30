@@ -24,11 +24,11 @@ const validateRuntimeConfig = (env = process.env) => {
     if (demoMode) {
         let databaseName = '';
         try {
-            databaseName = decodeURIComponent(new URL(mongodbUri).pathname.split('/').filter(Boolean)[0] || '');
+            databaseName = decodeURIComponent(new URL(mongodbUri).pathname);
         } catch {
             // The regular required-configuration checks report a missing URI without leaking it.
         }
-        if (databaseName !== 'luvenza_demo') {
+        if (databaseName !== '/luvenza_demo') {
             missing.push('MONGODB_URI (must target luvenza_demo when DEMO_MODE=1)');
         }
         if (typeof env.RAZORPAY_KEY_ID === 'string' && !env.RAZORPAY_KEY_ID.trim().startsWith('rzp_test_')) {

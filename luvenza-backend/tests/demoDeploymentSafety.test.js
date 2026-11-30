@@ -24,13 +24,30 @@ test('academic demo config accepts only the isolated demo database and a Razorpa
 });
 
 test('academic demo config rejects the development and integration databases without exposing their URIs', () => {
-    for (const databaseName of ['luvenza', 'luvenza_integration_test']) {
+    for (const databaseName of ['luvenza', 'luvenza_integration_test', '/luvenza_demo']) {
         const uri = `mongodb+srv://user:private@example.mongodb.net/${databaseName}`;
         assert.throws(
             () => validateRuntimeConfig(validDemoEnv({ MONGODB_URI: uri })),
             error => error.message.includes('must target luvenza_demo') && !error.message.includes('private')
         );
     }
+});
+
+test('demo seed rejects a double-slash database path before connecting', () => {
+    const result = spawnSync(process.execPath, ['scripts/seedDemo.js'], {
+        cwd: path.resolve(__dirname, '..'), encoding: 'utf8',
+        env: {
+            ...process.env,
+            MONGODB_URI: 'mongodb+srv://demo-user:secret@example.mongodb.net//luvenza_demo',
+            DEMO_SEED_PASSWORD: 'synthetic-demo-password',
+            ALLOW_DEMO_SEED: '1',
+            ACADEMIC_DEMO_DB_WRITE_APPROVED: '1',
+            NODE_ENV: 'test'
+        }
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /allowed only for the isolated luvenza_demo database/);
+    assert.doesNotMatch(result.stderr, /secret/);
 });
 
 test('academic demo config rejects Razorpay Live Mode keys without exposing credentials', () => {
@@ -61,7 +78,7 @@ test('demo server disables Mongoose automatic collection and index creation', ()
 
 test('academic demo provisioning accepts only luvenza_demo MongoDB URIs', () => {
     assert.doesNotThrow(() => assertDemoUri('mongodb+srv://demo-user:secret@example.mongodb.net/luvenza_demo?retryWrites=true'));
-    for (const databaseName of ['luvenza', 'luvenza_integration_test', 'admin']) {
+    for (const databaseName of ['luvenza', 'luvenza_integration_test', 'admin', '/luvenza_demo', 'luvenza/luvenza_demo']) {
         assert.throws(
             () => assertDemoUri(`mongodb+srv://demo-user:secret@example.mongodb.net/${databaseName}`),
             error => error.message.includes('restricted to the luvenza_demo') && !error.message.includes('secret')

@@ -1,4 +1,4 @@
-require('dotenv').config();
+if (!process.env.MONGODB_URI) require('dotenv').config({ quiet: true });
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 mongoose.set('autoCreate', false);
@@ -44,24 +44,29 @@ async function run() {
     if (typeof DEMO_PASSWORD !== 'string' || DEMO_PASSWORD.length < 16) {
         throw new Error('DEMO_SEED_PASSWORD must be configured with at least 16 characters.');
     }
-    let uriDatabase = '';
+    let uriPath = '';
     try {
-        uriDatabase = decodeURIComponent(new URL(process.env.MONGODB_URI).pathname.split('/').filter(Boolean)[0] || '');
+        uriPath = decodeURIComponent(new URL(process.env.MONGODB_URI).pathname);
     } catch {
         throw new Error('MONGODB_URI must target the isolated luvenza_demo database.');
     }
-    if (uriDatabase !== 'luvenza_demo') {
+    if (uriPath !== '/luvenza_demo') {
         throw new Error('Demo seeding is allowed only for the isolated luvenza_demo database.');
     }
 
-    await mongoose.connect(process.env.MONGODB_URI);
+    await mongoose.connect(process.env.MONGODB_URI, {
+        dbName: 'luvenza_demo',
+        autoCreate: false,
+        autoIndex: false,
+        serverSelectionTimeoutMS: 12000
+    });
     if (mongoose.connection.name !== 'luvenza_demo') {
         throw new Error('Connected database does not match the isolated luvenza_demo target.');
     }
     await assertScopedDemoUser(mongoose.connection.db);
     const expectedCollections = [User, Category, Product, Collection, DesignComponent, Template,
         Measurement, Customization, Order, Cart, Wishlist].map(model => model.collection.collectionName);
-    const existingCollections = new Set((await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray())
+    const existingCollections = new Set((await mongoose.connection.db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray())
         .map(({ name }) => name));
     const missingCollections = expectedCollections.filter(name => !existingCollections.has(name));
     if (missingCollections.length) {
