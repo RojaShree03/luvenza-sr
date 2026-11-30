@@ -1,21 +1,23 @@
-# Luvenza / StyleFit frontend
+# LUVENZA frontend
 
-A responsive React + Vite frontend inspired by the supplied Luvenza reference. The initial route is the login page. After authentication, the application reads the role from the login response and renders the corresponding workspace.
+A responsive React + Vite frontend for the LUVENZA customer storefront and role-based studio workspaces. The public home page links to premium login and registration pages; after authentication, role guards render the corresponding workspace.
+
+The customer collection uses bundled garment photographs, category/colour/size/price filters, size selection, wishlist and bag actions. The visual design studio lets customers choose fabric, colour, neckline, sleeves, pattern, embellishment and length while inspecting an illustrative 2D preview. Measurement profiles support editable standard-size body charts, custom values, saved profiles, units and illustrated guides. **Try on my design** opens the fitting room with the saved, owned design selected. The browser exports the garment illustration as a 1024×1280 PNG for local FASHN VTON inference; the customer normally uploads only their own photograph. Catalogue and separate garment photos are advanced alternatives. The rendered garment and AI output remain approximations of the design, especially for fabric texture and small details. Demo photograph credits and license: [`../docs/catalogue-assets.md`](../docs/catalogue-assets.md).
 
 ## Stack
 - React 18 + Vite
 - Tailwind CSS 3
-- React Router DOM 6
+- React Router DOM 7
 - Axios with JWT request interceptor
 - Zod validation
 - Lucide React icons
 
 ## Run locally
-1. Install Node.js (18+ recommended).
-2. Extract this ZIP and open the project folder in VS Code.
+1. Use Node.js 22, matching the backend setup.
+2. Open this repository in VS Code and enter `luvenza-frontend`.
 3. Install dependencies:
    ```bash
-   npm install
+   npm.cmd ci
    ```
 4. Copy `.env.example` to `.env` and update `VITE_API_URL` if needed:
    ```env
@@ -23,11 +25,11 @@ A responsive React + Vite frontend inspired by the supplied Luvenza reference. T
    ```
 5. Start:
    ```bash
-   npm run dev
+   npm.cmd run dev -- --configLoader runner
    ```
 6. Create a production build:
    ```bash
-   npm run build
+   npm.cmd run build -- --configLoader runner
    ```
 
 ## Authentication contract
@@ -52,8 +54,8 @@ Roles must exactly match backend values:
 JWT is stored in localStorage and automatically sent as `Authorization: Bearer <token>`. A 401 response clears the local session.
 
 ## Role access
-- **Customer:** Shop, Customizations, Measurements, Orders, Profile
-- **Admin / Fashion Designer:** Studio dashboard, Orders, Customers, Tailors, Delivery Partners, Collections, Design Components, Templates, Customization review
+- **Customer:** Shop and product details, search/size filters, Wishlist, Shopping Bag, checkout, verified Test Mode payment, Customizations, Measurements, Orders and delivery profile
+- **Admin / Fashion Designer:** Studio dashboard, Orders, read-only Payment activity, Customers, Products, Categories, Tailors, Delivery Partners, Collections, Design Components, Templates and Customization review
 - **Tailor:** Tailor dashboard, Assigned Orders, Profile, Availability, Reports
 - **Delivery partner:** Delivery dashboard, My Deliveries, Profile, Availability, Reports
 
@@ -68,21 +70,23 @@ All paths below are relative to `VITE_API_URL`.
 - `POST /auth/register`
 
 ### Customer
-- `GET /products`
-- `GET /measurements`
-- `POST /measurements`
-- `GET /customizations`
-- `POST /customizations`
-- `GET /orders`
-- `GET /users/profile`
-- `PUT /users/profile`
+- `GET /products?catalogue=storefront`, `GET /products/:id`
+- `GET|POST /wishlist`, `DELETE /wishlist/:productId`
+- `GET|POST /cart`, `PUT|DELETE /cart/:itemId`
+- `POST /orders` with an `Idempotency-Key`; `GET /orders/my-orders`
+- `POST /payments/orders/:orderId/initiate` and `/verify`
+- `GET|POST /measurements`
+- `GET|POST /customizations`
+- `GET /design-components?available=true`
+- `GET|PUT /users/profile`
 
 ### Admin
 - `GET /admin/dashboard/overview`
 - `GET /admin/orders`
+- `PATCH /admin/orders/:id/status`
 - `PATCH /admin/orders/:id/assign-tailor` body `{ "tailorId": "..." }`
 - `PATCH /admin/orders/:id/assign-delivery` body `{ "deliveryPartnerId": "..." }`
-- `PATCH /admin/orders/:id/cancel` body `{ "reason": "..." }`
+- `GET /admin/payments` (bounded, read-only summary; never exposes provider credentials)
 - `GET /admin/customers`
 - `PATCH /admin/customers/:id/status`
 - `GET /admin/tailors`
@@ -91,18 +95,18 @@ All paths below are relative to `VITE_API_URL`.
 - `PATCH /admin/delivery-partners/:id/status`
 - `GET /admin/customizations`
 - `PATCH /admin/customizations/:id/status`
+- `GET|POST /products`
+- `GET|POST /admin/categories`
 - `GET|POST /collections`
 - `GET|POST /design-components`
 - `GET|POST /templates`
 
-The UI provides a generic action prompt for assignment IDs and status updates. The payload field names match the API contracts discussed for StyleFit. Collection/component/template update and delete controls should be added once the corresponding PUT/DELETE controllers are mounted in your backend.
+The Admin UI uses a generic action prompt for assignment IDs and status updates. Keep the `admin` role and all server-side role checks; frontend guards are not a security boundary.
 
 ### Tailor
 - `GET /tailor/dashboard/overview`
 - `GET /tailor/orders`
-- `PATCH /tailor/orders/:id/accept`
-- `PATCH /tailor/orders/:id/reject` body `{ "reason": "..." }`
-- `PATCH /tailor/orders/:id/status` body `{ "status": "ready_for_delivery" }`
+- `PATCH /tailor/orders/:id/progress` body `{ "note": "..." }`; this sends an assigned In_Production Order to Quality_Check
 - `GET|PUT /tailor/profile`
 - `PATCH /tailor/availability` body `{ "availabilityStatus": "available" }`
 - `GET /tailor/dashboard/monthly-report?year=2026&month=11`
@@ -112,7 +116,7 @@ The UI provides a generic action prompt for assignment IDs and status updates. T
 - `GET /delivery/orders`
 - `PATCH /delivery/orders/:id/accept`
 - `PATCH /delivery/orders/:id/reject` body `{ "reason": "..." }`
-- `PATCH /delivery/orders/:id/status` body `{ "status": "out_for_delivery", "trackingNote": "..." }`
+- `PATCH /delivery/orders/:id/status` body `{ "status": "Out_For_Delivery"|"Delivered", "trackingNote": "..." }` after the partner accepts the assignment
 - `GET|PUT /delivery/profile`
 - `PATCH /delivery/availability` body `{ "availabilityStatus": "available" }`
 - `GET /delivery/dashboard/monthly-report?year=2026&month=11`
@@ -122,9 +126,9 @@ The UI provides a generic action prompt for assignment IDs and status updates. T
 2. The frontend assumes list endpoints return either an array directly or an object containing `data`, `items`, `results`, `orders`, `customizations`, `customers`, `tailors`, or `deliveryPartners`. Adjust the extraction helper if your controllers use another response shape.
 3. The frontend assumes `GET /products` returns product documents with `productName`, `shortContent`, and `pricing.newPrice`.
 4. Measurement payload fields are `profileName`, `height`, `bust`, `waist`, `hip`, `shoulder`, `sleeveLength`, `dressLength`, and `unit`.
-5. The customization form sends `{ productId, measurementId, customizationName, designOptions }`. It currently uses a JSON text area for `designOptions` so you can map the fields to the exact design schema you chose.
-6. A customer confirmation endpoint for designer suggestions was identified as still needed in the backend plan. Add it before exposing a final approve/assign workflow. Suggested path: `PATCH /api/customizations/:id/confirm`.
-7. Image upload and actual 3D try-on are not implemented by this frontend scaffold. Connect Multer/cloud storage and your 3D model/viewer service when those backend features are ready.
+5. Design component options are customer-selectable preferences; any additional price must be reviewed and confirmed by the studio before payment.
+6. Virtual try-on uses the locally installed FASHN VTON model through the Express API. Run `npm.cmd run ai:setup` from `luvenza-backend` once; the fitting room reports unavailable until setup is complete. Successful previews are generated by a private Python child process and saved to the customer's design history.
+7. Recommendations rank products by shared catalog text/features with a customer's wishlisted styles; they do not use an external model.
 8. Do not expose all admin/tailor/delivery records to the browser. Return only the fields needed by the signed-in role, and always enforce ownership on the server.
 
 ## Folder structure
@@ -146,3 +150,7 @@ src/
 - Confirm the login controller returns `{ token, user }`.
 - Create staff accounts through the admin/database workflow; do not register staff through the public registration page.
 - Use separate Postman accounts/tokens for customer, admin, tailor and delivery partner.
+
+Homepage photography: [Pexels photograph 994517](https://www.pexels.com/photo/994517/), distributed under the [Pexels license](https://www.pexels.com/license/).
+
+Frontend-only regression checks: `node --test tests/*.test.mjs`. Build: `npm.cmd run build -- --configLoader runner`.

@@ -1,50 +1,14 @@
 const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
-const crypto = require('crypto');
+const os = require('node:os');
+const { randomUUID } = require('node:crypto');
 
-// Create upload directory if it doesn't exist
-const uploadDirectory = path.join(
-    __dirname,
-    '../uploads/tryon'
-);
-
-fs.mkdirSync(uploadDirectory, { recursive: true });
-
-// Configure image storage
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, uploadDirectory);
-    },
-
-    filename: (req, file, cb) => {
-        const uniqueName = `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`;
-        cb(null, uniqueName);
-    }
+    destination: os.tmpdir(),
+    filename: (_req, _file, cb) => cb(null, 'luvenza-photo-' + randomUUID())
 });
-
-// Allow image files only
-const fileFilter = (req, file, cb) => {
-    const allowedTypes = [
-        'image/jpeg',
-        'image/png',
-        'image/webp'
-    ];
-
-    if (allowedTypes.includes(file.mimetype)) {
-        cb(null, true);
-    } else {
-        cb(new Error('Only JPG, PNG and WEBP images are allowed'));
-    }
-};
-
-// Configure Multer
-const upload = multer({
+const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+module.exports = multer({
     storage,
-    fileFilter,
-    limits: {
-        fileSize: 5 * 1024 * 1024
-    }
+    fileFilter: (_req, file, cb) => imageTypes.has(file.mimetype) ? cb(null, true) : cb(new Error('Invalid image type')),
+    limits: { files: 2, fields: 3, parts: 6, fieldSize: 4096, fileSize: 5 * 1024 * 1024 }
 });
-
-module.exports = upload;

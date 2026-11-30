@@ -43,7 +43,7 @@ const createPaymentWebhookEventRepository = (EventModel = PaymentWebhookEvent) =
                 }
             },
             { $unset: 'lastError' }
-        ], { new: true, runValidators: true });
+        ], { new: true, returnDocument: 'after', runValidators: true, updatePipeline: true });
 
         const event = await authorizeWebhookQuery(query, 'claim');
         return event ? { event, processingToken } : null;

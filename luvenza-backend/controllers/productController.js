@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 
 // Allowed product fields
 const productFields = [
+    'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors', 'tryOnImage', 'tryOnCategory',
     'productName',
     'rating',
     'reviewCount',
@@ -17,7 +18,8 @@ const productFields = [
 // 1. GET ALL PRODUCTS
 const getAllProducts = async (req, res) => {
     try {
-        const products = await Product.find();
+        const filter = req.query?.catalogue === 'storefront' ? { catalogueVisibility: 'storefront' } : {};
+        const products = await Product.find(filter);
 
         return res.status(200).json({
             success: true,
@@ -186,6 +188,7 @@ const patchProduct = async (req, res) => {
 
         // Allow only predefined product fields
         const allowedFields = [
+            'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors', 'tryOnImage', 'tryOnCategory',
             'productName',
             'rating',
             'reviewCount',

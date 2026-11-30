@@ -62,12 +62,19 @@ const forgotPasswordValidator = [
 ];
 
 const resetPasswordValidator = [
-    body('token')
+    body('email')
         .trim()
         .notEmpty()
-        .withMessage('Password reset token is required'),
+        .withMessage('Email is required')
+        .isEmail()
+        .withMessage('Enter valid email address')
+        .normalizeEmail(),
 
-    body('password')
+    body('otp')
+        .matches(/^\d{6}$/)
+        .withMessage('OTP must contain exactly 6 digits'),
+
+    body('newPassword')
         .notEmpty()
         .withMessage('Password is required')
         .isLength({ min: 8 })

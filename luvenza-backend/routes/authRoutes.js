@@ -13,6 +13,8 @@ const {
 const {
     registerValidator,
     loginValidator,
+    forgotPasswordValidator,
+    resetPasswordValidator,
     validateRequest
 } = require('../validators/authValidators');
 const authMiddleware = require('../middleware/authMiddleware');
@@ -28,11 +30,13 @@ router.post(
 // Forgot password
 router.post(
     '/forgot-password',
+    forgotPasswordValidator,
+    validateRequest,
     forgotPassword
 );
 
 // reset password
-router.post('/reset-password', resetPassword);
+router.post('/reset-password', resetPasswordValidator, validateRequest, resetPassword);
 
 // post/api/auth/login
 router.post(

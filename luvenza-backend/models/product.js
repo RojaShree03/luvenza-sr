@@ -2,6 +2,14 @@ const mongoose = require('mongoose');
 
 const productSchema = new mongoose.Schema({
 
+    catalogueVisibility: { type: String, enum: ['storefront', 'unlisted'], default: 'unlisted' },
+    image: { type: String, validate: { validator: value => !value || /^\/images\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/.test(value) && !value.includes('..'), message: 'Use a local image asset path' } },
+    imageAlt: { type: String, maxlength: 300 },
+    category: { type: String, enum: ['dress', 'top', 'trousers'] },
+    colors: [{ _id: false, name: { type: String, maxlength: 50 }, hex: { type: String, match: /^#[0-9a-fA-F]{6}$/ } }],
+    tryOnImage: { type: String, validate: { validator: value => !value || /^\/images\/[a-zA-Z0-9_./-]+\.(?:jpg|jpeg|png|webp)$/.test(value) && !value.includes('..'), message: 'Use a local garment photo path' } },
+    tryOnCategory: { type: String, enum: ['tops', 'bottoms', 'one-pieces'] },
+
     productName: {
         type: String,
         required: true,

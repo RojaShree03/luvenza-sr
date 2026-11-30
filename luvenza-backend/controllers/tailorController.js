@@ -1,13 +1,14 @@
 ﻿const Order = require('../models/order');
 const User = require('../models/user');
+const { storedStatusValues } = require('../utils/orderStatus');
 
 const getDashboardOverview = async (req, res) => {
     try {
         const [totalAssignedOrders, pendingOrders, activeOrders, completedOrders] = await Promise.all([
             Order.countDocuments({ assignedTailor: req.user._id }),
-            Order.countDocuments({ assignedTailor: req.user._id, status: 'tailor_assigned' }),
-            Order.countDocuments({ assignedTailor: req.user._id, status: 'tailoring' }),
-            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: ['ready_for_delivery', 'out_for_delivery', 'delivered'] } })
+            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: storedStatusValues('In_Production') } }),
+            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: storedStatusValues('Quality_Check') } }),
+            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: [...storedStatusValues('Ready_For_Dispatch'), ...storedStatusValues('Shipped'), ...storedStatusValues('Out_For_Delivery'), ...storedStatusValues('Delivered')] } })
         ]);
         res.status(200).json({ totalAssignedOrders, pendingOrders, activeOrders, completedOrders });
     } catch (error) {
@@ -19,11 +20,50 @@ const getAssignedOrders = async (req, res) => {
     try {
         const orders = await Order.find({ assignedTailor: req.user._id })
             .populate('customerId', 'name email phone')
-            .populate('customizationId', 'customizationName status')
+            .populate({
+                path: 'customizationId',
+                select: 'customizationName status designOptions measurementId',
+                populate: { path: 'measurementId' }
+            })
             .sort({ createdAt: -1 });
         res.status(200).json({ count: orders.length, orders });
     } catch (error) {
         res.status(500).json({ message: 'Failed to fetch assigned orders', error: error.message });
+    }
+};
+
+const updateTailoringProgress = async (req, res) => {
+    const { id } = req.params;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!require('mongoose').isValidObjectId(id)) {
+        return res.status(400).json({ message: 'Invalid order ID' });
+    }
+    if (note.length > 500) {
+        return res.status(400).json({ message: 'Progress note must be 500 characters or fewer' });
+    }
+    try {
+        const updated = await Order.findOneAndUpdate({
+            _id: id,
+            assignedTailor: req.user._id,
+            status: { $in: storedStatusValues('In_Production') }
+        }, {
+            $set: { status: 'Quality_Check' },
+            $push: {
+                activityHistory: {
+                    performedBy: req.user._id,
+                    role: 'tailor',
+                    action: 'tailoring_completed',
+                    description: note || 'Tailoring is complete and ready for studio quality review',
+                    createdAt: new Date()
+                }
+            }
+        }, { new: true, runValidators: true });
+        if (!updated) {
+            return res.status(409).json({ message: 'Order is not assigned to you or has already moved from production' });
+        }
+        return res.status(200).json({ message: 'Tailoring progress submitted for quality review', order: updated });
+    } catch (error) {
+        return res.status(500).json({ message: 'Failed to update tailoring progress' });
     }
 };
 
@@ -38,7 +78,7 @@ const getMonthlyReport = async (req, res) => {
         const endDate = new Date(year, month, 1);
         const [assigned, completed] = await Promise.all([
             Order.countDocuments({ assignedTailor: req.user._id, createdAt: { $gte: startDate, $lt: endDate } }),
-            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: ['ready_for_delivery', 'out_for_delivery', 'delivered'] }, updatedAt: { $gte: startDate, $lt: endDate } })
+            Order.countDocuments({ assignedTailor: req.user._id, status: { $in: [...storedStatusValues('Ready_For_Dispatch'), ...storedStatusValues('Shipped'), ...storedStatusValues('Out_For_Delivery'), ...storedStatusValues('Delivered')] }, updatedAt: { $gte: startDate, $lt: endDate } })
         ]);
         res.status(200).json({ year, month, assigned, completed });
     } catch (error) {
@@ -73,4 +113,4 @@ const updateAvailability = async (req, res) => {
     res.status(200).json({ availabilityStatus: user.availabilityStatus });
 };
 
-module.exports = { getDashboardOverview, getAssignedOrders, getMonthlyReport, getProfile, updateProfile, updateAvailability };
+module.exports = { getDashboardOverview, getAssignedOrders, updateTailoringProgress, getMonthlyReport, getProfile, updateProfile, updateAvailability };

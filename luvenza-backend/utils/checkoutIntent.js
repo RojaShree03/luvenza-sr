@@ -25,9 +25,12 @@ const sameItem = (orderItem, committedItem) => {
     const committedProductId = normalizeId(
         committedItem.productId?._id || committedItem.productId
     );
+    const orderCustomizationId = normalizeId(orderItem.customizationId?._id || orderItem.customizationId);
+    const committedCustomizationId = normalizeId(committedItem.customizationId?._id || committedItem.customizationId);
 
     return orderProductId !== null
         && orderProductId === committedProductId
+        && orderCustomizationId === committedCustomizationId
         && typeof orderItem.productName === 'string'
         && typeof committedItem.productName === 'string'
         && orderItem.productName === committedItem.productName

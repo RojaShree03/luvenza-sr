@@ -9,6 +9,11 @@ const orderItemSchema = new mongoose.Schema({
         required: true
     },
 
+    customizationId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Customization'
+    },
+
     productName: {
         type: String,
         required: true
@@ -81,7 +86,6 @@ const orderSchema = new mongoose.Schema({
         required: true,
         min: 0
     },
-    totalAmount: Number,
     payment: {
         status: {
             type: String,
@@ -94,7 +98,7 @@ const orderSchema = new mongoose.Schema({
         webhookEventIds: [String],
         errorCode: String,
         errorDescription: String,
-        activeAttemptId: { type: mongoose.Schema.Types.ObjectId, ref: 'Payment' },
+        activeAttemptId: { type: mongoose.Schema.Types.ObjectId, ref: () => 'Payment' },
         currency: {
             type: String,
             default: 'INR'
@@ -102,16 +106,8 @@ const orderSchema = new mongoose.Schema({
     },
     status: {
         type: String,
-        enum: [
-            "placed",
-            "confirmed",
-            "tailoring",
-            "ready_for_delivery",
-            "out_for_delivery",
-            "delivered",
-            "cancelled"
-        ],
-        default: "placed"
+        enum: ORDER_STATUSES,
+        default: 'Pending'
     },
     deliveryDetails: {
         acceptedAt: Date,
@@ -136,6 +132,15 @@ const orderSchema = new mongoose.Schema({
             }
         }
     ]
-}, { timestamps: true });
+}, { timestamps: true, autoCreate: false, autoIndex: false });
+
+orderSchema.index(
+    { customerId: 1, checkoutKey: 1 },
+    {
+        name: 'uniq_order_customer_checkout_key',
+        unique: true,
+        partialFilterExpression: { checkoutKey: { $type: 'string' } }
+    }
+);
 
 module.exports = mongoose.model('Orders', orderSchema);

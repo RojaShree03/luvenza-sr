@@ -35,6 +35,13 @@ const authMiddleware = async (req, res, next) => {
             });
         }
 
+        if (!user.isActive || (['tailor', 'deliver_partner'].includes(user.role) && !user.isApproved)) {
+            return res.status(401).json({
+                success: false,
+                message: 'Account is inactive or not approved'
+            });
+        }
+
         if (
             user.passwordChangedAt
             && payload.iat <= Math.floor(user.passwordChangedAt.getTime() / 1000)

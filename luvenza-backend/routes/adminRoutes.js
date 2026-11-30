@@ -10,6 +10,7 @@ const order = require("../controllers/adminOrderController");
 const customization = require("../controllers/adminCustomizationController");
 const category = require("../controllers/categoryController");
 const dashboard = require("../controllers/adminDashboardController");
+const payment = require("../controllers/adminPaymentController");
 
 // All routes in this file are Admin-only.
 router.use(authMiddleware, authorizeRoles("admin"));
@@ -33,6 +34,9 @@ router.patch("/orders/:id/status", order.updateOrderStatus);
 router.patch("/orders/:id/assign-tailor", order.assignTailor);
 router.patch("/orders/:id/assign-delivery", order.assignDeliveryPartner);
 router.patch("/orders/:id/cancel", order.cancelOrder);
+
+// PAYMENT MONITORING — read-only, provider identifiers remain private.
+router.get("/payments", payment.getRecentPayments);
 
 // CUSTOMIZATION MANAGEMENT
 router.get("/customizations", customization.getAllCustomizations);

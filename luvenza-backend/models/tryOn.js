@@ -53,7 +53,9 @@ const tryOnSchema = new mongoose.Schema(
         }
     },
     {
-        timestamps: true
+        timestamps: true,
+        autoCreate: false,
+        autoIndex: false
     }
 );
 

@@ -1,6 +1,10 @@
 'use strict';
+const mongoose = require('mongoose');
+ const {
+    PAYMENT_STATUSES,
+    canTransitionPaymentStatus
+} = require('../utils/paymentState');
 
-<<<<<<< HEAD
 const IMMUTABLE_AFTER_CAPTURE = [
     'orderId',
     'customerId',
@@ -17,7 +21,7 @@ const IMMUTABLE_AFTER_CAPTURE = [
 const paymentSchema = new mongoose.Schema({
     orderId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'Order',
+        ref: 'Orders',
         required: true
     },
     customerId: {
@@ -91,54 +95,22 @@ const paymentSchema = new mongoose.Schema({
     failedAt: { type: Date }
 }, {
     timestamps: true,
+    autoCreate: false,
     autoIndex: false,
     optimisticConcurrency: true
-=======
-const mongoose = require('mongoose');
-
-const paymentSchema = new mongoose.Schema({
-    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Orders', required: true },
-    customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    attemptNumber: { type: Number, required: true, min: 1 },
-    idempotencyKey: { type: String, required: true, maxlength: 128 },
-    receipt: { type: String, required: true, maxlength: 40 },
-    activeOrderKey: { type: String, default: undefined },
-    leaseToken: { type: String, required: true },
-    leaseExpiresAt: { type: Date, required: true },
-    amount: { type: Number, required: true, min: 1 },
-    currency: { type: String, required: true, enum: ['INR'] },
-    status: { type: String, enum: ['initiating', 'ambiguous', 'created', 'paid', 'failed', 'cancelled'], default: 'initiating', required: true },
-    razorpayOrderId: { type: String, default: undefined },
-    razorpayPaymentId: { type: String, default: undefined },
-    lastFailedPaymentId: { type: String, default: undefined },
-    verifiedAt: Date,
-    webhookEventIds: { type: [String], default: [] },
-    errorCode: String,
-    errorDescription: String
-}, { timestamps: true, optimisticConcurrency: true });
-
-paymentSchema.index({ activeOrderKey: 1 }, {
-    name: 'uniq_active_payment_per_order',
-    unique: true,
-    partialFilterExpression: { activeOrderKey: { $type: 'string' } }
->>>>>>> 5c7af91694dfeb1642fa40146b7919ab9f01707f
 });
-paymentSchema.index({ orderId: 1, attemptNumber: 1 }, { name: 'uniq_payment_attempt_number', unique: true });
-paymentSchema.index({ orderId: 1, idempotencyKey: 1 }, { name: 'uniq_payment_idempotency_key', unique: true });
-paymentSchema.index({ razorpayOrderId: 1 }, { name: 'uniq_razorpay_order_id', unique: true, sparse: true });
-
-<<<<<<< HEAD
 paymentSchema.index(
     { orderId: 1, attemptNumber: 1 },
-    { unique: true }
+    { name: 'uniq_payment_attempt_number', unique: true }
 );
 paymentSchema.index(
     { customerId: 1, orderId: 1, idempotencyKey: 1 },
-    { unique: true }
+    { name: 'uniq_payment_idempotency_key', unique: true }
 );
 paymentSchema.index(
     { razorpayOrderId: 1 },
     {
+        name: 'uniq_razorpay_order_id',
         unique: true,
         partialFilterExpression: { razorpayOrderId: { $type: 'string' } }
     }
@@ -146,14 +118,19 @@ paymentSchema.index(
 paymentSchema.index(
     { razorpayPaymentId: 1 },
     {
+        name: 'uniq_razorpay_payment_id',
         unique: true,
         partialFilterExpression: { razorpayPaymentId: { $type: 'string' } }
     }
 );
-paymentSchema.index({ customerId: 1, orderId: 1, attemptNumber: -1 });
+paymentSchema.index(
+    { customerId: 1, orderId: 1, attemptNumber: -1 },
+    { name: 'payment_customer_order_attempts' }
+);
 paymentSchema.index(
     { activeOrderKey: 1 },
     {
+        name: 'uniq_active_payment_per_order',
         unique: true,
         partialFilterExpression: { activeOrderKey: { $type: 'string' } }
     }
@@ -255,7 +232,7 @@ const guardSingleDocumentUpdate = async function () {
         .some(path => isPathUpdated(update, path));
 
     const current = await this.model.findOne(originalQuery)
-        .select('status __v')
+        .select('status __v razorpayPaymentId')
         .lean();
     if (!current) return;
 
@@ -264,10 +241,19 @@ const guardSingleDocumentUpdate = async function () {
         if (!canTransitionPaymentStatus(current.status, nextStatus)) {
             throw new Error(`Invalid payment status transition: ${current.status} -> ${nextStatus}`);
         }
-        if (nextStatus === 'captured'
-            && IMMUTABLE_AFTER_CAPTURE.some(field => field !== 'capturedAt'
-                && isPathUpdated(update, field))) {
-            throw new Error('Captured payment identity and amount fields cannot change during capture');
+        if (nextStatus === 'captured') {
+            const invalidCaptureChanges = IMMUTABLE_AFTER_CAPTURE.some(field => {
+                if (field === 'capturedAt' || !isPathUpdated(update, field)) return false;
+                if (field !== 'razorpayPaymentId') return true;
+                const proposedPaymentId = update.$set?.razorpayPaymentId ?? update.razorpayPaymentId;
+                return typeof proposedPaymentId !== 'string'
+                    || proposedPaymentId.length === 0
+                    || (current.razorpayPaymentId
+                        && current.razorpayPaymentId !== proposedPaymentId);
+            });
+            if (invalidCaptureChanges) {
+                throw new Error('Captured payment identity and amount fields cannot change during capture');
+            }
         }
         if (nextStatus === 'failed'
             && !Object.hasOwn(update.$unset || {}, 'activeOrderKey')) {
@@ -326,6 +312,3 @@ paymentSchema.pre('findOneAndRemove', rejectPaymentDeletion);
 const Payment = mongoose.model('Payment', paymentSchema);
 
 module.exports = Payment;
-=======
-module.exports = mongoose.models.Payment || mongoose.model('Payment', paymentSchema);
->>>>>>> 5c7af91694dfeb1642fa40146b7919ab9f01707f

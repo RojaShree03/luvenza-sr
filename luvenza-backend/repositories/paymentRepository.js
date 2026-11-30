@@ -1,6 +1,8 @@
 const Payment = require('../models/payment');
+const Order = require('../models/order');
 const mongoose = require('mongoose');
 const { canTransitionPaymentStatus } = require('../utils/paymentState');
+const { normalizeOrderStatus, storedStatusValues } = require('../utils/orderStatus');
 
 const MAX_ATTEMPT_ALLOCATION_RETRIES = 5;
 const sameId = (left, right) => String(left?._id ?? left) === String(right?._id ?? right);
@@ -40,7 +42,7 @@ const isExactDuplicate = (error, fields) => error?.code === 11000
     && Object.keys(error.keyPattern).length === fields.length
     && fields.every(field => error.keyPattern[field] === 1);
 
-const createPaymentRepository = (PaymentModel = Payment, clock = () => new Date()) => {
+const createPaymentRepository = (PaymentModel = Payment, clock = () => new Date(), OrderModel = Order) => {
     const findExistingForRequest = request => PaymentModel.findOne({
         customerId: request.customerId,
         orderId: request.orderId,
@@ -171,14 +173,182 @@ const createPaymentRepository = (PaymentModel = Payment, clock = () => new Date(
         }, update, { new: true, runValidators: true });
     };
 
+    const findPaymentAttemptByProviderOrder = razorpayOrderId =>
+        PaymentModel.findOne({ razorpayOrderId });
+
+    const findPaymentAttemptByReceipt = receipt => {
+        const match = typeof receipt === 'string' && receipt.match(/^lv([a-f\d]{24})$/i);
+        return match ? PaymentModel.findOne({ _id: match[1] }) : null;
+    };
+
+    const associateProviderOrder = async ({ paymentId, razorpayOrderId }) => {
+        const current = await PaymentModel.findOne({ _id: paymentId });
+        if (!current) return null;
+        if (current.razorpayOrderId) {
+            return current.razorpayOrderId === razorpayOrderId ? current : null;
+        }
+        if (current.status !== 'creating') return null;
+        return transitionPaymentState({ paymentId, nextStatus: 'created', razorpayOrderId });
+    };
+
+    const writeOrderCapture = async payment => {
+        const fields = {
+            'payment.status': 'paid',
+            'payment.razorpayOrderId': payment.razorpayOrderId,
+            'payment.razorpayPaymentId': payment.razorpayPaymentId,
+            'payment.verifiedAt': payment.capturedAt || clock(),
+            'payment.currency': payment.currency
+        };
+        const order = await OrderModel.findById(payment.orderId)
+            .select('status payment.razorpayOrderId payment.razorpayPaymentId')
+            .lean();
+        if (!order) return null;
+
+        const status = normalizeOrderStatus(order.status);
+        const sameProviderPayment = [
+            { 'payment.razorpayPaymentId': payment.razorpayPaymentId },
+            { 'payment.razorpayPaymentId': { $exists: false } }
+        ];
+        if (status === 'Cancelled') {
+            const cancelledValues = storedStatusValues('Cancelled');
+            await OrderModel.findOneAndUpdate({
+                _id: payment.orderId,
+                status: { $in: cancelledValues },
+                $and: [
+                    { $or: [
+                        { 'payment.razorpayOrderId': payment.razorpayOrderId },
+                        { 'payment.razorpayOrderId': { $exists: false } }
+                    ] },
+                    { $or: sameProviderPayment }
+                ]
+            }, { $set: fields }, { new: true, runValidators: true });
+            const latest = await OrderModel.findById(payment.orderId).select('status payment.razorpayOrderId payment.razorpayPaymentId').lean();
+            if (normalizeOrderStatus(latest?.status) !== 'Cancelled'
+                || latest?.payment?.razorpayOrderId !== payment.razorpayOrderId
+                || latest?.payment?.razorpayPaymentId !== payment.razorpayPaymentId) return null;
+            return { orderStatus: 'Cancelled' };
+        }
+
+        if (status === 'Paid') {
+            if (order.payment?.razorpayOrderId !== payment.razorpayOrderId
+                || order.payment?.razorpayPaymentId !== payment.razorpayPaymentId) return null;
+            return { orderStatus: 'Paid' };
+        }
+        if (status !== 'Awaiting_Payment') return null;
+
+        const updated = await OrderModel.findOneAndUpdate({
+            _id: payment.orderId,
+            status: { $in: storedStatusValues('Awaiting_Payment') },
+            $and: [
+                { $or: [
+                    { 'payment.razorpayOrderId': payment.razorpayOrderId },
+                    { 'payment.razorpayOrderId': { $exists: false } }
+                ] },
+                { $or: sameProviderPayment }
+            ]
+        }, { $set: { ...fields, status: 'Paid' } }, { new: true, runValidators: true });
+        if (updated) return { orderStatus: 'Paid' };
+
+        const latest = await OrderModel.findById(payment.orderId)
+            .select('status payment.razorpayOrderId payment.razorpayPaymentId')
+            .lean();
+        const latestStatus = normalizeOrderStatus(latest?.status);
+        if (latestStatus === 'Paid' || latestStatus === 'Cancelled') {
+            if (latest?.payment?.razorpayOrderId === payment.razorpayOrderId
+                && latest?.payment?.razorpayPaymentId === payment.razorpayPaymentId) {
+                return { orderStatus: latestStatus };
+            }
+        }
+        return null;
+    };
+
+    const recordVerifiedCapture = async ({
+        providerOrderId,
+        paymentId,
+        amount,
+        currency,
+        verifiedAt = clock()
+    }) => {
+        let payment = await findPaymentAttemptByProviderOrder(providerOrderId);
+        if (!payment || payment.amountMinor !== amount || payment.currency !== currency) return null;
+        if (payment.razorpayPaymentId && payment.razorpayPaymentId !== paymentId) return null;
+        if (payment.status === 'failed') return null;
+
+        if (payment.status !== 'captured') {
+            payment = await transitionPaymentState({
+                paymentId: payment._id,
+                nextStatus: 'captured',
+                razorpayPaymentId: paymentId
+            });
+            if (!payment) {
+                payment = await findPaymentAttemptByProviderOrder(providerOrderId);
+                if (payment?.status !== 'captured' || payment.razorpayPaymentId !== paymentId) return null;
+            }
+        }
+
+        const orderResult = await writeOrderCapture({
+            ...(payment.toObject ? payment.toObject() : payment),
+            razorpayPaymentId: paymentId,
+            verifiedAt
+        });
+        if (!orderResult) return null;
+        return { payment, orderStatus: orderResult.orderStatus };
+    };
+
+    // A payment.failed webhook describes one provider payment attempt, not
+    // necessarily a terminal Razorpay Order. Keep the local session open so
+    // the customer can retry against the same provider Order.
+    const recordProviderFailure = async ({ providerOrderId, amount, currency }) => {
+        const payment = await findPaymentAttemptByProviderOrder(providerOrderId);
+        if (!payment || payment.amountMinor !== amount || payment.currency !== currency) return null;
+        if (payment.status === 'captured') return payment;
+        return payment;
+    };
+
+    const cancelIfNoActivePayment = async orderId => {
+        if (!mongoose.isValidObjectId(orderId)) return null;
+        const active = await findActiveForOrder(orderId);
+        if (active) return null;
+        const cancellableStatuses = [
+            ...storedStatusValues('Pending'),
+            ...storedStatusValues('Awaiting_Approval'),
+            ...storedStatusValues('Approved'),
+            ...storedStatusValues('Awaiting_Payment'),
+            ...storedStatusValues('Paid'),
+            ...storedStatusValues('In_Production'),
+            ...storedStatusValues('Quality_Check'),
+            ...storedStatusValues('Ready_For_Dispatch'),
+            ...storedStatusValues('Shipped'),
+            ...storedStatusValues('Out_For_Delivery')
+        ];
+        return OrderModel.findOneAndUpdate({
+            _id: orderId,
+            status: { $in: cancellableStatuses }
+        }, { $set: { status: 'Cancelled' } }, { new: true, runValidators: true });
+    };
+
     return {
         async createPaymentAttempt(input) {
             return (await createPaymentAttemptWithResult(input)).payment;
         },
         createPaymentAttemptWithResult,
         transitionPaymentState,
+        findPaymentAttemptByProviderOrder,
+        findPaymentAttemptByReceipt,
+        associateProviderOrder,
+        recordVerifiedCapture,
+        recordProviderFailure,
+        cancelIfNoActivePayment,
         findActivePaymentAttempt: ({ orderId }) => findActiveForOrder(orderId),
-        findPaymentAttemptById: ({ paymentId }) => PaymentModel.findOne({ _id: paymentId })
+        findPaymentAttemptById: ({ paymentId }) => PaymentModel.findOne({ _id: paymentId }),
+        findRecentPaymentAttempts: async ({ limit = 50 } = {}) => {
+            const pageSize = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 200)) : 50;
+            return PaymentModel.find({})
+                .select('orderId customerId status amountMinor currency attemptNumber createdAt updatedAt')
+                .sort({ createdAt: -1 })
+                .limit(pageSize)
+                .lean();
+        }
     };
 };
 

@@ -10,6 +10,7 @@ const adminOrderController = require('../controllers/adminOrderController');
 const adminDashboardController = require('../controllers/adminDashboardController');
 const customerOrderController = require('../controllers/orderController');
 const adminRoutes = require('../routes/adminRoutes');
+const paymentRepository = require('../repositories/paymentRepository');
 
 const orderId = '64b000000000000000000010';
 const tailorId = '64b000000000000000000011';
@@ -74,7 +75,7 @@ test('admin status update accepts legacy input and writes canonical status', asy
     const existing = { _id: orderId, status: 'placed' };
     stubMethod(t, Order, 'findById', async () => existing);
     stubMethod(t, Order, 'findOneAndUpdate', async (filter, update, options) => {
-        assert.deepEqual(filter, { _id: orderId, status: 'placed' });
+        assert.deepEqual(filter, { _id: orderId, status: { $in: ['Pending', 'placed'] } });
         assert.deepEqual(update, { $set: { status: 'Awaiting_Approval' } });
         assert.equal(options.runValidators, true);
         return { _id: orderId, status: 'Awaiting_Approval' };
@@ -125,7 +126,10 @@ test('admin status endpoint cannot manually set Paid', async t => {
 });
 
 test('tailor assignment recognizes legacy placed/confirmed statuses and writes In_Production', async t => {
-    stubMethod(t, User, 'findOne', async () => ({ _id: tailorId, role: 'tailor', isActive: true, isApproved: true }));
+    stubMethod(t, User, 'findOne', async filter => {
+        assert.equal(filter.availabilityStatus, 'available');
+        return { _id: tailorId, role: 'tailor', isActive: true, isApproved: true, availabilityStatus: 'available' };
+    });
     stubMethod(t, Order, 'findById', async () => ({ _id: orderId, status: 'confirmed' }));
     stubMethod(t, Order, 'findOneAndUpdate', async (filter, update, options) => {
         assert.deepEqual(filter, { _id: orderId, status: { $in: ['Approved', 'confirmed'] } });
@@ -162,14 +166,17 @@ test('tailor assignment query includes legacy placed orders', async t => {
     assert.equal(res.body.order.status, 'In_Production');
 });
 
-test('delivery assignment recognizes legacy ready_for_delivery and writes Out_For_Delivery', async t => {
-    stubMethod(t, User, 'findOne', async () => ({ _id: deliveryId, role: 'deliver_partner', isActive: true, isApproved: true }));
+test('delivery assignment recognizes legacy ready_for_delivery and writes Shipped', async t => {
+    stubMethod(t, User, 'findOne', async filter => {
+        assert.equal(filter.availabilityStatus, 'available');
+        return { _id: deliveryId, role: 'deliver_partner', isActive: true, isApproved: true, availabilityStatus: 'available' };
+    });
     stubMethod(t, Order, 'findById', async () => ({ _id: orderId, status: 'ready_for_delivery' }));
     stubMethod(t, Order, 'findOneAndUpdate', async (filter, update, options) => {
         assert.deepEqual(filter, { _id: orderId, status: { $in: ['Ready_For_Dispatch', 'ready_for_delivery'] } });
-        assert.equal(update.$set.status, 'Out_For_Delivery');
+        assert.equal(update.$set.status, 'Shipped');
         assert.equal(options.runValidators, true);
-        return { _id: orderId, status: 'Out_For_Delivery' };
+        return { _id: orderId, status: 'Shipped' };
     });
 
     const res = makeResponse();
@@ -178,14 +185,12 @@ test('delivery assignment recognizes legacy ready_for_delivery and writes Out_Fo
         body: { deliveryPartnerId: deliveryId }
     }, res);
     assert.equal(res.statusCode, 200);
-    assert.equal(res.body.order.status, 'Out_For_Delivery');
+    assert.equal(res.body.order.status, 'Shipped');
 });
 
 test('admin cancellation writes canonical Cancelled and refuses terminal orders', async t => {
-    stubMethod(t, Order, 'findById', async () => ({ _id: orderId, status: 'tailoring' }));
-    stubMethod(t, Order, 'findOneAndUpdate', async (filter, update) => {
-        assert.deepEqual(filter, { _id: orderId, status: 'tailoring' });
-        assert.equal(update.$set.status, 'Cancelled');
+    stubMethod(t, paymentRepository, 'cancelIfNoActivePayment', async id => {
+        assert.equal(id, orderId);
         return { _id: orderId, status: 'Cancelled' };
     });
 

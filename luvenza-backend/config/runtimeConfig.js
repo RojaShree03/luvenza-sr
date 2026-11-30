@@ -1,6 +1,16 @@
 const validateRuntimeConfig = (env = process.env) => {
-    const mongodbUri = env.MONGODB_URI || env.MONGO_URI;
+    const integrationMode = env.LUVENZA_INTEGRATION_MODE === '1';
+    const integrationConfig = integrationMode
+        ? require('./integrationConfig').validateIntegrationConfig(env, { requireRazorpayCredentials: true })
+        : null;
+    const mongodbUri = integrationMode
+        ? integrationConfig.mongodbUri
+        : env.MONGODB_URI || env.MONGO_URI;
+    const port = env.PORT === undefined || env.PORT === ''
+        ? integrationMode ? 5056 : 5000
+        : Number(env.PORT);
     const missing = [];
+    if (!Number.isInteger(port) || port < 1 || port > 65535) missing.push('PORT (integer 1-65535)');
     if (typeof mongodbUri !== 'string' || !mongodbUri.trim()) missing.push('MONGODB_URI');
     if (typeof env.JWT_SECRET !== 'string' || !env.JWT_SECRET.trim()) missing.push('JWT_SECRET');
     if (typeof env.RAZORPAY_KEY_ID !== 'string' || !env.RAZORPAY_KEY_ID.trim()) {
@@ -19,6 +29,9 @@ const validateRuntimeConfig = (env = process.env) => {
     }
 
     return {
+        port,
+        host: integrationMode ? integrationConfig.host : (env.HOST?.trim() || undefined),
+        integrationMode,
         mongodbUri: mongodbUri.trim(),
         razorpayKeyId: env.RAZORPAY_KEY_ID.trim(),
         razorpayKeySecret: env.RAZORPAY_KEY_SECRET.trim(),

@@ -4,181 +4,62 @@ const fs = require('fs/promises');
 
 const Customization = require('../models/customization');
 const TryOn = require('../models/tryOn');
+const generateOutfitPreview = require('../services/imageGenerationService');
 
 const MAX_GENERATIONS = 3;
 
-// POST: Save a 3D outfit preview
 const generateTryOn = async (req, res) => {
-    let uploadedFilePath = null;
-    let previewSaved = false;
-
+    const person = req.files?.previewImage?.[0] || req.file;
+    const garment = req.files?.garmentImage?.[0];
+    const cancel = new AbortController();
+    const onClose = () => { if (!res.writableEnded) cancel.abort(); };
+    res.once?.('close', onClose);
     try {
         const customerId = req.user._id;
-        const { customizationId } = req.body;
-
-        // 1. Validate customization ID
-        if (!mongoose.Types.ObjectId.isValid(customizationId)) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid customization ID'
-            });
+        const { customizationId, category } = req.body;
+        if (!mongoose.isObjectIdOrHexString(customizationId)) {
+            return res.status(400).json({ success: false, message: 'Invalid customization ID' });
         }
-
-        // 2. Check uploaded preview image
-        if (!req.file) {
-            return res.status(400).json({
-                success: false,
-                message: 'Preview image is required'
-            });
+        const owned = await Customization.findOne({ _id: customizationId, userId: customerId });
+        if (!owned) return res.status(404).json({ success: false, message: 'Customization not found' });
+        if (!generateOutfitPreview.isConfigured) {
+            return res.status(503).json({ success: false, code: 'TRYON_PROVIDER_NOT_CONFIGURED', message: 'Local try-on setup is incomplete.' });
         }
-
-        uploadedFilePath = req.file.path;
-
-        // 3. Parse design configuration
-        let designConfiguration;
-
-        try {
-            designConfiguration =
-                typeof req.body.designConfiguration === 'string'
-                    ? JSON.parse(req.body.designConfiguration)
-                    : req.body.designConfiguration;
-        } catch (error) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid design configuration JSON'
-            });
+        if (!person || !garment || !['tops', 'bottoms', 'one-pieces'].includes(category)) {
+            return res.status(400).json({ success: false, message: 'Choose a garment category and upload both photos.' });
         }
-
-        if (
-            !designConfiguration ||
-            typeof designConfiguration !== 'object' ||
-            Array.isArray(designConfiguration)
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: 'Valid design configuration is required'
-            });
-        }
-
-        // 4. Verify customization ownership
-        const customization = await Customization.findOne({
-            _id: customizationId,
-            userId: customerId
+        const filter = { customerId, customizationId };
+        const limitReached = () => res.status(409).json({ success: false, message: 'Preview limit reached for this design.' });
+        const previous = await TryOn.findOne(filter).select('generationCount maxGenerations').lean();
+        if (previous && previous.generationCount >= previous.maxGenerations) return limitReached();
+        const previewImage = await generateOutfitPreview({
+            personPath: person.path, garmentPath: garment.path, category, signal: cancel.signal
         });
-
-        if (!customization) {
-            return res.status(404).json({
-                success: false,
-                message: 'Customization not found'
-            });
-        }
-
-        // 5. Check preview eligibility
-        if (!customization.isPreviewEligible) {
-            return res.status(403).json({
-                success: false,
-                message: 'This customization is not eligible for preview'
-            });
-        }
-
-        // 6. Create or retrieve TryOn record
+        if (cancel.signal.aborted) return;
+        const preview = { previewImage, designConfiguration: { category }, generatedAt: new Date() };
+        // Deterministic insert ID prevents duplicate new histories across API processes.
         try {
-            await TryOn.findOneAndUpdate(
-                { customerId, customizationId },
-                {
-                    $setOnInsert: {
-                        customerId,
-                        customizationId,
-                        generationCount: 0,
-                        generatedPreviews: []
-                    }
-                },
-                {
-                    upsert: true,
-                    new: true,
-                    setDefaultsOnInsert: true
-                }
-            );
-        } catch (error) {
-            // Another simultaneous request may have created the record.
-            if (error.code !== 11000) {
-                throw error;
-            }
-        }
-
-        // 7. Prepare image path
-        const previewImage = `uploads/tryon/${req.file.filename}`;
-
-        // 8. Atomically save preview and increase count
-        const updatedTryOn = await TryOn.findOneAndUpdate(
-            {
-                customerId,
-                customizationId,
-                generationCount: { $lt: MAX_GENERATIONS }
-            },
-            {
-                $inc: { generationCount: 1 },
-                $push: {
-                    generatedPreviews: {
-                        designConfiguration,
-                        previewImage,
-                        generatedAt: new Date()
-                    }
-                }
-            },
-            {
-                new: true,
-                runValidators: true
-            }
-        );
-
-        // 9. Reject if generation limit reached
-        if (!updatedTryOn) {
-            return res.status(403).json({
-                success: false,
-                message: 'Maximum preview generation limit reached',
-                remainingGenerations: 0
-            });
-        }
-
-        previewSaved = true;
-
-        // 10. Send successful response
-        return res.status(201).json({
-            success: true,
-            message: '3D outfit preview saved successfully',
-            data: {
-                customizationId,
-                generationCount: updatedTryOn.generationCount,
-                maxGenerations: MAX_GENERATIONS,
-                remainingGenerations:
-                    MAX_GENERATIONS - updatedTryOn.generationCount,
-                preview: updatedTryOn.generatedPreviews[
-                    updatedTryOn.generatedPreviews.length - 1
-                ]
-            }
-        });
-
+            await TryOn.updateOne(filter, { $setOnInsert: { ...filter, _id: customizationId,
+                generationCount: 0, maxGenerations: MAX_GENERATIONS, generatedPreviews: [] } }, { upsert: true });
+        } catch (error) { if (error.code !== 11000) throw error; }
+        const updated = await TryOn.findOneAndUpdate({
+            ...filter, $expr: { $lt: ['$generationCount', '$maxGenerations'] }
+        }, { $inc: { generationCount: 1 }, $push: { generatedPreviews: preview } },
+        { new: true, runValidators: true }).select('generationCount maxGenerations');
+        if (!updated) return limitReached();
+        return res.status(201).json({ success: true, data: { preview, generationCount: updated.generationCount,
+            remainingGenerations: updated.maxGenerations - updated.generationCount } });
     } catch (error) {
-        console.error('Try-On Controller Error:', error);
-
-        return res.status(500).json({
-            success: false,
-            message: 'Failed to save outfit preview'
-        });
-
-    } finally {
-        // Delete uploaded image if database saving failed
-        if (uploadedFilePath && !previewSaved) {
-            try {
-                await fs.unlink(uploadedFilePath);
-            } catch (error) {
-                console.error('Temporary image cleanup failed:', error.message);
-            }
+        if (cancel.signal.aborted) return;
+        if (error.statusCode && String(error.code).startsWith('TRYON_')) {
+            return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
         }
+        return res.status(500).json({ success: false, message: 'Could not save or generate the local preview.' });
+    } finally {
+        res.off?.('close', onClose);
+        await Promise.allSettled([person, garment].filter(Boolean).map(photo => fs.unlink(photo.path)));
     }
 };
-
 
 const getTryOnHistory = async (req, res) => {
     try {
@@ -301,7 +182,8 @@ const getRemainingGenerations = async (req, res) => {
                 generationCount,
                 maxGenerations,
                 remainingGenerations,
-                canGenerate: remainingGenerations > 0
+                providerConfigured: generateOutfitPreview.isConfigured,
+                canGenerate: generateOutfitPreview.isConfigured && remainingGenerations > 0
             }
         });
 

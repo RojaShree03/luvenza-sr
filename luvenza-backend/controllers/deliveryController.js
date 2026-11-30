@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const User = require("../models/user.js");
 const Order = require("../models/order.js");
+const { normalizeOrderStatus, storedStatusValues, canTransitionOrderStatus } = require('../utils/orderStatus');
 
 // Check MongoDB ID
 const isValidId = (id) => mongoose.isValidObjectId(id);
@@ -24,9 +25,8 @@ const updatePartnerAvailability = async (userId) => {
         assignedDeliveryPartner: userId,
         status: {
             $in: [
-                "delivery_assigned",
-                "delivery_accepted",
-                "out_for_delivery"
+                ...storedStatusValues('Shipped'),
+                ...storedStatusValues('Out_For_Delivery')
             ]
         }
     });
@@ -47,14 +47,13 @@ exports.getAssignedDeliveries = async (req, res) => {
             assignedDeliveryPartner: req.user._id,
             status: {
                 $in: [
-                    "delivery_assigned",
-                    "delivery_accepted",
-                    "out_for_delivery",
-                    "delivered"
+                    ...storedStatusValues('Shipped'),
+                    ...storedStatusValues('Out_For_Delivery'),
+                    ...storedStatusValues('Delivered')
                 ]
             }
         })
-        .populate("customerId", "name email phone")
+        .populate("customerId", "name email phone address")
         .populate({
             path: "customizationId",
             populate: {
@@ -93,7 +92,7 @@ exports.getDeliveryById = async (req, res) => {
             _id: id,
             assignedDeliveryPartner: req.user._id
         })
-        .populate("customerId", "name email phone")
+        .populate("customerId", "name email phone address")
         .populate({
             path: "customizationId",
             populate: {
@@ -134,12 +133,21 @@ exports.acceptDelivery = async (req, res) => {
             {
                 _id: id,
                 assignedDeliveryPartner: req.user._id,
-                status: "delivery_assigned"
+                status: { $in: storedStatusValues('Shipped') },
+                'deliveryDetails.acceptedAt': { $exists: false }
             },
             {
                 $set: {
-                    status: "delivery_accepted",
                     "deliveryDetails.acceptedAt": new Date()
+                },
+                $push: {
+                    activityHistory: {
+                        performedBy: req.user._id,
+                        role: 'deliver_partner',
+                        action: 'delivery_accepted',
+                        description: 'Delivery assignment accepted',
+                        createdAt: new Date()
+                    }
                 }
             },
             { new: true }
@@ -151,14 +159,6 @@ exports.acceptDelivery = async (req, res) => {
             });
         }
 
-        addActivity(
-            order,
-            req.user._id,
-            "delivery_accepted",
-            "Delivery assignment accepted"
-        );
-
-        await order.save();
         await updatePartnerAvailability(req.user._id);
 
         res.status(200).json({
@@ -193,11 +193,27 @@ exports.rejectDelivery = async (req, res) => {
             });
         }
 
-        const order = await Order.findOne({
+        const order = await Order.findOneAndUpdate({
             _id: id,
             assignedDeliveryPartner: req.user._id,
-            status: "delivery_assigned"
-        });
+            status: { $in: storedStatusValues('Shipped') },
+            'deliveryDetails.acceptedAt': { $exists: false }
+        }, {
+            $set: {
+                status: 'Ready_For_Dispatch',
+                'deliveryDetails.rejectionReason': reason.trim()
+            },
+            $unset: { assignedDeliveryPartner: 1 },
+            $push: {
+                activityHistory: {
+                    performedBy: req.user._id,
+                    role: 'deliver_partner',
+                    action: 'delivery_rejected',
+                    description: `Delivery assignment rejected: ${reason.trim()}`,
+                    createdAt: new Date()
+                }
+            }
+        }, { new: true, runValidators: true });
 
         if (!order) {
             return res.status(400).json({
@@ -205,24 +221,6 @@ exports.rejectDelivery = async (req, res) => {
             });
         }
 
-        order.deliveryDetails = {
-            ...(order.deliveryDetails?.toObject
-                ? order.deliveryDetails.toObject()
-                : order.deliveryDetails || {}),
-            rejectionReason: reason
-        };
-
-        addActivity(
-            order,
-            req.user._id,
-            "delivery_rejected",
-            `Delivery assignment rejected: ${reason}`
-        );
-
-        order.assignedDeliveryPartner = undefined;
-        order.status = "ready_for_delivery";
-
-        await order.save();
         await updatePartnerAvailability(req.user._id);
 
         res.status(200).json({
@@ -263,41 +261,35 @@ exports.updateDeliveryStatus = async (req, res) => {
         }
 
         // Only allow valid next steps
-        if (
-            status === "out_for_delivery" &&
-            order.status !== "delivery_accepted"
-        ) {
+        const currentStatus = normalizeOrderStatus(order.status);
+        const nextStatus = normalizeOrderStatus(status);
+        if (!nextStatus || !canTransitionOrderStatus(currentStatus, nextStatus, 'deliver_partner')
+            || !['Out_For_Delivery', 'Delivered'].includes(nextStatus)) {
             return res.status(400).json({
-                message: "Accept the delivery before starting delivery"
+                message: "Invalid delivery status transition"
             });
         }
-
-        if (
-            status === "delivered" &&
-            order.status !== "out_for_delivery"
-        ) {
-            return res.status(400).json({
-                message: "Order must be out for delivery before marking it delivered"
-            });
+        if (!order.deliveryDetails?.acceptedAt) {
+            return res.status(409).json({ message: 'Accept this delivery assignment before updating its status' });
         }
-
-        if (!["out_for_delivery", "delivered"].includes(status)) {
-            return res.status(400).json({
-                message: "Invalid delivery status"
-            });
+        if (nextStatus === 'Out_For_Delivery') {
+            const customer = await User.findById(order.customerId).select('address');
+            const address = customer?.address || {};
+            const requiredAddressFields = ['addressLine1', 'city', 'state', 'postalCode', 'country'];
+            if (requiredAddressFields.some(field => typeof address[field] !== 'string' || !address[field].trim())) {
+                return res.status(409).json({ message: 'The customer must complete a delivery address before dispatch' });
+            }
         }
-
-        order.status = status;
 
         const details = order.deliveryDetails?.toObject
             ? order.deliveryDetails.toObject()
             : (order.deliveryDetails || {});
 
-        if (status === "out_for_delivery") {
+        if (nextStatus === "Out_For_Delivery") {
             details.pickedUpAt = new Date();
         }
 
-        if (status === "delivered") {
+        if (nextStatus === "Delivered") {
             details.deliveredAt = new Date();
         }
 
@@ -310,21 +302,30 @@ exports.updateDeliveryStatus = async (req, res) => {
         addActivity(
             order,
             req.user._id,
-            status,
-            status === "delivered"
+            nextStatus,
+            nextStatus === "Delivered"
                 ? "Order successfully delivered"
                 : "Order picked up and is out for delivery"
         );
 
-        await order.save();
+        const updated = await Order.findOneAndUpdate({
+            _id: order._id,
+            assignedDeliveryPartner: req.user._id,
+            status: { $in: storedStatusValues(currentStatus) },
+            'deliveryDetails.acceptedAt': { $exists: true }
+        }, {
+            $set: { status: nextStatus, deliveryDetails: details },
+            $push: { activityHistory: order.activityHistory[order.activityHistory.length - 1] }
+        }, { new: true, runValidators: true });
+        if (!updated) return res.status(409).json({ message: 'Order status changed; reload and retry' });
 
-        if (status === "delivered") {
+        if (nextStatus === "Delivered") {
             await updatePartnerAvailability(req.user._id);
         }
 
         res.status(200).json({
             message: `Order status updated to ${status}`,
-            order
+            order: updated
         });
 
     } catch (error) {
@@ -352,9 +353,8 @@ exports.updateAvailability = async (req, res) => {
                 assignedDeliveryPartner: req.user._id,
                 status: {
                     $in: [
-                        "delivery_assigned",
-                        "delivery_accepted",
-                        "out_for_delivery"
+                        ...storedStatusValues('Shipped'),
+                        ...storedStatusValues('Out_For_Delivery')
                     ]
                 }
             });
@@ -489,19 +489,19 @@ exports.getDashboardOverview = async (req, res) => {
             }),
             Order.countDocuments({
                 assignedDeliveryPartner: partnerId,
-                status: "delivery_assigned"
+                status: { $in: storedStatusValues('Shipped') }
             }),
             Order.countDocuments({
                 assignedDeliveryPartner: partnerId,
-                status: "delivery_accepted"
+                status: { $in: storedStatusValues('Shipped') }
             }),
             Order.countDocuments({
                 assignedDeliveryPartner: partnerId,
-                status: "out_for_delivery"
+                status: { $in: storedStatusValues('Out_For_Delivery') }
             }),
             Order.countDocuments({
                 assignedDeliveryPartner: partnerId,
-                status: "delivered"
+                status: { $in: storedStatusValues('Delivered') }
             }),
             User.findById(partnerId).select("availabilityStatus")
         ]);
@@ -562,7 +562,7 @@ exports.getPerformanceReport = async (req, res) => {
             {
                 $match: {
                     assignedDeliveryPartner: req.user._id,
-                    status: "delivered",
+                    status: { $in: storedStatusValues('Delivered') },
                     "deliveryDetails.pickedUpAt": { $ne: null },
                     "deliveryDetails.deliveredAt": { $ne: null }
                 }
@@ -684,7 +684,7 @@ exports.getMonthlyReport = async (req, res) => {
             }),
             Order.countDocuments({
                 assignedDeliveryPartner: req.user._id,
-                status: "delivered",
+                status: { $in: storedStatusValues('Delivered') },
                 "deliveryDetails.deliveredAt": {
                     $gte: startDate,
                     $lt: endDate

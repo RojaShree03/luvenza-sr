@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const Cart = require('../models/cart');
+const Customization = require('../models/customization');
 const { recoverExpiredCheckoutForUser } = require('./orderController');
 
 const respondCartMutationError = (res, error) => {
@@ -37,13 +39,27 @@ const getCart = async (req, res) => {
 // POST - Add product to cart
 const addToCart = async (req, res) => {
     try {
-        const { productId, quantity, selectedSize } = req.body;
+        const { productId, customizationId, quantity, selectedSize } = req.body;
 
         if (!productId || !selectedSize ||
             !Number.isInteger(quantity) || quantity < 1) {
             return res.status(400).json({
                 message: 'Valid productId, quantity and selectedSize are required'
             });
+        }
+
+        if (customizationId !== undefined) {
+            if (!mongoose.Types.ObjectId.isValid(customizationId)) {
+                return res.status(400).json({ message: 'Invalid customization ID' });
+            }
+            const ownedCustomization = await Customization.findOne({
+                _id: customizationId,
+                userId: req.user._id,
+                productId
+            });
+            if (!ownedCustomization) {
+                return res.status(404).json({ message: 'Customization not found for this product' });
+            }
         }
 
         let cart = await Cart.findOne({
@@ -65,7 +81,8 @@ const addToCart = async (req, res) => {
 
         const existingItem = cart.items.find(item =>
             item.productId.toString() === productId &&
-            item.selectedSize === selectedSize
+            item.selectedSize === selectedSize &&
+            String(item.customizationId || '') === String(customizationId || '')
         );
 
         if (existingItem) {
@@ -73,6 +90,7 @@ const addToCart = async (req, res) => {
         } else {
             cart.items.push({
                 productId,
+                ...(customizationId ? { customizationId } : {}),
                 quantity,
                 selectedSize
             });

@@ -116,8 +116,7 @@ const updateCustomization = async (req, res) => {
             'measurementId',
             'customizationName',
             'designOptions',
-            'previewImage',
-            'status'
+            'previewImage'
         ];
 
         const invalidFields = Object.keys(req.body).filter(
@@ -172,10 +171,6 @@ const updateCustomization = async (req, res) => {
 
         if (req.body.previewImage !== undefined) {
             customization.previewImage = req.body.previewImage;
-        }
-
-        if (req.body.status !== undefined) {
-            customization.status = req.body.status;
         }
 
         await customization.save();

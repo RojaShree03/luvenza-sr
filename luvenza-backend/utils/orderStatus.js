@@ -90,6 +90,10 @@ function canTransitionOrderStatus(currentValue, nextValue, actorRole = 'admin') 
         return false;
     }
 
+    if (actorRole === 'deliver_partner') {
+        return (currentStatus === 'Shipped' && nextStatus === 'Out_For_Delivery')
+            || (currentStatus === 'Out_For_Delivery' && nextStatus === 'Delivered');
+    }
     if (actorRole !== 'admin') return false;
     return ADMIN_TRANSITIONS[currentStatus].includes(nextStatus);
 }

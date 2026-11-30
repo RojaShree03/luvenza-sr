@@ -78,13 +78,17 @@ const paymentWebhookEventSchema = new mongoose.Schema({
     }
 }, {
     timestamps: true,
+    autoCreate: false,
     autoIndex: false,
     optimisticConcurrency: true
 });
 
-paymentWebhookEventSchema.index({ eventId: 1 }, { unique: true });
-paymentWebhookEventSchema.index({ status: 1, receivedAt: 1 });
-paymentWebhookEventSchema.index({ status: 1, processingLeaseExpiresAt: 1 });
+paymentWebhookEventSchema.index({ eventId: 1 }, { name: 'uniq_payment_webhook_event', unique: true });
+paymentWebhookEventSchema.index({ status: 1, receivedAt: 1 }, { name: 'payment_webhook_status_received' });
+paymentWebhookEventSchema.index(
+    { status: 1, processingLeaseExpiresAt: 1 },
+    { name: 'payment_webhook_status_lease' }
+);
 
 paymentWebhookEventSchema.post('init', function (document) {
     document.$locals.persistedStatus = document.status;
@@ -169,18 +173,25 @@ const hasServerSideUnexpiredLeaseCondition = filter => {
 };
 
 const isExpectedClaimPipeline = (pipeline, currentToken) => {
-    if (!Array.isArray(pipeline) || pipeline.length !== 2
+    if (!Array.isArray(pipeline) || ![2, 3].includes(pipeline.length)
         || Object.keys(pipeline[0] || {}).length !== 1
         || !pipeline[0].$set
         || Object.keys(pipeline[1] || {}).length !== 1) return false;
     const set = pipeline[0].$set;
     const fields = ['status', 'processingToken', 'processingLeaseExpiresAt', 'attemptCount', '__v'];
-    if (Object.keys(set).length !== fields.length || fields.some(field => !Object.hasOwn(set, field))) return false;
+    if (Object.keys(set).length !== fields.length
+        || fields.some(field => !Object.hasOwn(set, field))) return false;
     const lease = set.processingLeaseExpiresAt;
     const attempts = set.attemptCount;
     const version = set.__v;
     const unset = pipeline[1].$unset;
     const clearsError = unset === 'lastError' || isDeepStrictEqual(unset, ['lastError']);
+    const timestampStage = pipeline.length === 2
+        || (Object.keys(pipeline[2] || {}).length === 1
+            && pipeline[2].$set
+            && Object.keys(pipeline[2].$set).length === 1
+            && pipeline[2].$set.updatedAt instanceof Date
+            && !Number.isNaN(pipeline[2].$set.updatedAt.getTime()));
     return set.status === 'processing'
         && typeof set.processingToken === 'string'
         && set.processingToken.length > 0
@@ -188,7 +199,8 @@ const isExpectedClaimPipeline = (pipeline, currentToken) => {
         && isDeepStrictEqual(lease, { $add: ['$$NOW', 60_000] })
         && isDeepStrictEqual(attempts, { $add: [{ $ifNull: ['$attemptCount', 0] }, 1] })
         && isDeepStrictEqual(version, { $add: [{ $ifNull: ['$__v', 0] }, 1] })
-        && clearsError;
+        && clearsError
+        && timestampStage;
 };
 
 const updateValue = (update, path) => update?.$set?.[path] ?? update?.[path];
@@ -292,7 +304,9 @@ const guardWebhookStateUpdate = async function () {
     if (controlledFields.some(path => isPathUpdated(update, path)) && !nextStatus) {
         throw new Error('Webhook processing fields require a status transition');
     }
-    if (isPathUpdated(update, 'processingToken') && !hasUpdateOperator(update, '$set', 'processingToken')) {
+    if (isPathUpdated(update, 'processingToken')
+        && !hasUpdateOperator(update, '$set', 'processingToken')
+        && !hasUpdateOperator(update, '$unset', 'processingToken')) {
         throw new Error('Webhook processing tokens must be set atomically');
     }
 

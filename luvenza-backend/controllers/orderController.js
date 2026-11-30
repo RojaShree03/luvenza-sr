@@ -1,6 +1,7 @@
 const Cart = require('../models/cart');
 const Order = require('../models/order');
 const Product = require('../models/product');
+const Customization = require('../models/customization');
 const mongoose = require('mongoose');
 const { createHash, randomUUID } = require('node:crypto');
 const {
@@ -132,6 +133,9 @@ const materializeCommittedOrder = async (userId, checkout) => {
             customerId: userId,
             checkoutKey: checkout.key,
             items: checkout.committedItems,
+            customizationId: checkout.committedItems.length === 1
+                ? checkout.committedItems[0].customizationId
+                : undefined,
             totalAmount: checkout.committedTotalAmount,
             status: 'Pending'
         });
@@ -260,7 +264,7 @@ const toMinorUnits = amount => {
     return minorUnits <= BigInt(Number.MAX_SAFE_INTEGER) ? minorUnits : null;
 };
 
-const validateCheckoutItems = async items => {
+const validateCheckoutItems = async (items, userId) => {
     const orderItems = [];
     let totalAmountMinor = 0n;
 
@@ -282,6 +286,20 @@ const validateCheckoutItems = async items => {
             return { error: `${product.productName} is not available in size ${item.selectedSize}` };
         }
 
+        if (item.customizationId) {
+            if (!mongoose.Types.ObjectId.isValid(item.customizationId)) {
+                return { error: 'Cart contains an invalid customization' };
+            }
+            const customization = await Customization.findOne({
+                _id: item.customizationId,
+                userId,
+                productId: product._id
+            });
+            if (!customization) {
+                return { error: 'Customization is unavailable for this customer or product' };
+            }
+        }
+
         const unitPrice = product.pricing?.newPrice;
         const unitPriceMinor = toMinorUnits(unitPrice);
         if (unitPriceMinor === null) {
@@ -298,6 +316,7 @@ const validateCheckoutItems = async items => {
 
         orderItems.push({
             productId: product._id,
+            ...(item.customizationId ? { customizationId: item.customizationId } : {}),
             productName: product.productName,
             quantity: item.quantity,
             selectedSize: item.selectedSize,
@@ -410,6 +429,7 @@ const placeOrder = async (req, res) => {
             const checkoutKey = requestedKey || scopedCheckoutKey(userId, randomUUID());
             const snapshot = cart.items.map(item => ({
                 productId: item.productId?._id || item.productId,
+                ...(item.customizationId ? { customizationId: item.customizationId } : {}),
                 quantity: item.quantity,
                 selectedSize: item.selectedSize
             }));
@@ -485,7 +505,7 @@ const placeOrder = async (req, res) => {
             return respondWithOrder(res, existingOrder, 200);
         }
 
-        const validation = await validateCheckoutItems(cart.checkout.items);
+        const validation = await validateCheckoutItems(cart.checkout.items, userId);
         if (validation.error) {
             const released = await releaseClaimedCart(
                 userId, checkoutKey, processingToken

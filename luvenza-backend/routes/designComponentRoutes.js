@@ -9,9 +9,7 @@ const {
     getDesignComponents
 } = require("../controllers/designComponentController");
 
-router.use(authMiddleware, authorizeRoles("admin"));
-
-router.post("/", createDesignComponent);
-router.get("/", getDesignComponents);
+router.get("/", authMiddleware, authorizeRoles("admin", "customer"), getDesignComponents);
+router.post("/", authMiddleware, authorizeRoles("admin"), createDesignComponent);
 
 module.exports = router;

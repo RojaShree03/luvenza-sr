@@ -6,24 +6,24 @@ import { useAuth } from "../context/AuthContext";
 export function TailorOrders(){return <ResourcePage title="Assigned tailoring orders" endpoint="/tailor/orders" description="Accept your assigned work, record progress and mark completed tailoring." columns={[
  {key:"_id",label:"Order",render:r=>(r._id||"").slice(-8)},
  {key:"customerId",label:"Customer",render:r=>r.customerId?.name||"—"},
+ {key:"customizationId",label:"Design",render:r=>{const d=r.customizationId;return <div><p>{d?.customizationName||"Standard style"}</p><p className="text-xs text-stone-500">{Object.entries(d?.designOptions||{}).map(([k,v])=>`${k}: ${typeof v==="object"?v.name||JSON.stringify(v):v}`).join(" · ")}</p><p className="text-xs text-stone-500">Measurements: {d?.measurementId?Object.entries(d.measurementId.measurements||{}).filter(([,v])=>v!==undefined&&v!==null&&v!=="").map(([k,v])=>`${k} ${v}${d.measurementId.unit||""}`).join(" · "):"Not attached"}</p></div>; }},
  {key:"createdAt",label:"Placed",render:r=>r.createdAt?new Date(r.createdAt).toLocaleDateString():"—"},
  statusColumn
 ]} actions={[
- {label:"Accept",path:"/accept",when:r=>r.status==="tailor_assigned"},
- {label:"Reject",path:"/reject",prompt:"Reason for rejecting this assignment",when:r=>r.status==="tailor_assigned"},
- {label:"Mark ready",path:"/status",fields:[{name:"status",label:"New status (ready_for_delivery)"}],when:r=>r.status==="tailoring"}
+ {label:"Send to quality check",method:"patch",path:"/progress",when:r=>r.status==="In_Production"}
 ]}/>;}
 
 export function DeliveryOrders(){return <ResourcePage title="My deliveries" endpoint="/delivery/orders" description="Accept deliveries and update customer tracking status." columns={[
  {key:"_id",label:"Order",render:r=>(r._id||"").slice(-8)},
  {key:"customerId",label:"Customer",render:r=>r.customerId?.name||"—"},
+ {key:"deliveryAddress",label:"Delivery address",render:r=>{const a=r.customerId?.address||r.deliveryDetails||{};return [a.addressLine1,a.addressLine2,a.landmark,a.city,a.state,a.postalCode,a.country].filter(Boolean).join(", ")||"Add address to customer profile";}},
  {key:"deliveryDetails",label:"Tracking",render:r=>r.deliveryDetails?.trackingNote||"—"},
  statusColumn
 ]} actions={[
- {label:"Accept",path:"/accept",when:r=>r.status==="delivery_assigned"},
- {label:"Reject",path:"/reject",prompt:"Reason for rejecting this delivery",when:r=>r.status==="delivery_assigned"},
- {label:"Out for delivery",path:"/status",fields:[{name:"status",label:"Status (out_for_delivery)"},{name:"trackingNote",label:"Tracking note"}],when:r=>r.status==="delivery_accepted"},
- {label:"Mark delivered",path:"/status",fields:[{name:"status",label:"Status (delivered)"},{name:"trackingNote",label:"Delivery note"}],when:r=>r.status==="out_for_delivery"}
+ {label:"Accept",path:"/accept",when:r=>r.status==="Shipped"&&!r.deliveryDetails?.acceptedAt},
+ {label:"Reject",path:"/reject",prompt:"Reason for rejecting this delivery",when:r=>r.status==="Shipped"&&!r.deliveryDetails?.acceptedAt},
+ {label:"Out for delivery",path:"/status",fields:[{name:"status",label:"Status (Out_For_Delivery)",defaultValue:"Out_For_Delivery"},{name:"trackingNote",label:"Tracking note"}],when:r=>r.status==="Shipped"&&Boolean(r.deliveryDetails?.acceptedAt)},
+ {label:"Mark delivered",path:"/status",fields:[{name:"status",label:"Status (Delivered)",defaultValue:"Delivered"},{name:"trackingNote",label:"Delivery note"}],when:r=>r.status==="Out_For_Delivery"}
 ]}/>;}
 
 export function ProfilePage({kind}) {

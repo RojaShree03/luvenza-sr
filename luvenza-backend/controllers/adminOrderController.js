@@ -2,6 +2,15 @@ const mongoose = require("mongoose");
 const Order = require("../models/order");
 const User = require("../models/user");
 const paymentRepository = require('../repositories/paymentRepository');
+const {
+    normalizeOrderStatus,
+    storedStatusValues,
+    canTransitionOrderStatus
+} = require('../utils/orderStatus');
+const normalizeOrderForResponse = order => {
+    if (order) order.status = normalizeOrderStatus(order.status) || order.status;
+    return order;
+};
 
 exports.getOrders = async (req, res) => {
     try {
@@ -49,14 +58,22 @@ exports.updateOrderStatus = async (req, res) => {
         if (!nextStatus) {
             return res.status(400).json({ message: "Invalid order status" });
         }
+        if (nextStatus === 'Paid') {
+            return res.status(400).json({ message: 'Paid status requires server-side payment verification' });
+        }
 
-        const order = status === 'cancelled'
+        const current = await Order.findById(req.params.id);
+        if (!current) return res.status(404).json({ message: "Order not found" });
+        if (!canTransitionOrderStatus(current.status, nextStatus, 'admin')) {
+            return res.status(409).json({ message: "Invalid order status transition" });
+        }
+        const order = nextStatus === 'Cancelled'
             ? await paymentRepository.cancelIfNoActivePayment(req.params.id)
-            : await Order.findByIdAndUpdate(
-            req.params.id,
-            { $set: { status } },
-            { new: true, runValidators: true }
-        );
+            : await Order.findOneAndUpdate(
+                { _id: current._id, status: { $in: storedStatusValues(current.status) } },
+                { $set: { status: nextStatus } },
+                { new: true, runValidators: true }
+            );
 
         if (!order) {
             return res.status(409).json({ message: "Order status changed; reload and retry" });
@@ -85,7 +102,8 @@ exports.assignTailor = async (req, res) => {
             _id: tailorId,
             role: "tailor",
             isActive: true,
-            isApproved: true
+            isApproved: true,
+            availabilityStatus: 'available'
         });
 
         if (!tailor) {
@@ -153,7 +171,8 @@ exports.assignDeliveryPartner = async (req, res) => {
             _id: deliveryPartnerId,
             role: "deliver_partner",
             isActive: true,
-            isApproved: true
+            isApproved: true,
+            availabilityStatus: 'available'
         });
 
         if (!partner) {
@@ -169,7 +188,7 @@ exports.assignDeliveryPartner = async (req, res) => {
         const existingOrder = await Order.findById(req.params.id);
         if (
             !existingOrder
-            || !canTransitionOrderStatus(existingOrder.status, "Out_For_Delivery", "admin")
+            || !canTransitionOrderStatus(existingOrder.status, "Shipped", "admin")
             || normalizeOrderStatus(existingOrder.status) !== "Ready_For_Dispatch"
         ) {
             return res.status(404).json({
@@ -185,7 +204,7 @@ exports.assignDeliveryPartner = async (req, res) => {
             {
                 $set: {
                     assignedDeliveryPartner: deliveryPartnerId,
-                    status: "Out_For_Delivery"
+                    status: "Shipped"
                 }
             },
             { new: true, runValidators: true }
@@ -209,27 +228,12 @@ exports.assignDeliveryPartner = async (req, res) => {
 
 exports.cancelOrder = async (req, res) => {
     try {
-        const order = await paymentRepository.cancelIfNoActivePayment(req.params.id);
-
-        const existingOrder = await Order.findById(req.params.id);
-        if (
-            !existingOrder
-            || ["Delivered", "Cancelled"].includes(normalizeOrderStatus(existingOrder.status))
-            || !canTransitionOrderStatus(existingOrder.status, "Cancelled", "admin")
-        ) {
-            return res.status(404).json({
-                message: "Order not found or cannot be cancelled"
-            });
+        if (!mongoose.isValidObjectId(req.params.id)) {
+            return res.status(400).json({ message: "Invalid order ID" });
         }
-
-        const order = await Order.findOneAndUpdate(
-            { _id: existingOrder._id, status: existingOrder.status },
-            { $set: { status: "Cancelled" } },
-            { new: true, runValidators: true }
-        );
-
+        const order = await paymentRepository.cancelIfNoActivePayment(req.params.id);
         if (!order) {
-            return res.status(409).json({ message: "Order status changed; reload and retry" });
+            return res.status(409).json({ message: "Order cannot be cancelled while a payment is active or its status changed" });
         }
 
         normalizeOrderForResponse(order);

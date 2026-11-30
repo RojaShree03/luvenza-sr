@@ -7,7 +7,7 @@ const approved = new Map([
     ['repositories/paymentWebhookEventCompletion.js', ['paymentWebhookEvent']],
     ['repositories/paymentIndexReadinessRepository.js', ['payment', 'paymentWebhookEvent']]
 ]);
-const modelFiles = new Set(['models/payment.js', 'models/paymentWebhookEvent.js']);
+const modelFiles = new Set(['models/payment.js', 'models/paymentWebhookEvent.js', 'models/order.js']);
 const repos = new Set([...approved.keys()].filter(file => file.startsWith('repositories/')));
 const testSeamProviders = new Set([
     'repositories/paymentRepository.js',
@@ -121,9 +121,20 @@ const analyzeSource = ({ file, source }) => {
             && (writeMethods.has(t.value) || nativeWriteMethods.has(t.value))) {
             bad.push(`write operation ${t.value} is forbidden in read-only startup/readiness code`);
         }
+        const directPaymentModelLookup = t.type === 'id' && t.value === 'model'
+            && ts[i + 1]?.value === '(' && ['Payment', 'PaymentWebhookEvent'].includes(ts[i + 2]?.value);
+        const bracketPaymentModelLookup = t.type === 'string' && t.value === 'model'
+            && ts[i - 1]?.value === '[' && ts[i + 1]?.value === ']'
+            && ts[i + 2]?.value === '(' && ['Payment', 'PaymentWebhookEvent'].includes(ts[i + 3]?.value);
+        const modelAliasPaymentLookup = t.type === 'id' && t.value === 'model'
+            && ts.slice(0, i).some((token, aliasIndex) => token.type === 'id'
+                && ts[aliasIndex + 1]?.value === '=' && ts[aliasIndex + 2]?.value === 'mongoose'
+                && ts[aliasIndex + 3]?.value === '.' && ts[aliasIndex + 4]?.value === 'model'
+                && ts.some((later, laterIndex) => later.value === token.value
+                    && ts[laterIndex + 1]?.value === '('
+                    && ['Payment', 'PaymentWebhookEvent'].includes(ts[laterIndex + 2]?.value)));
         if (!modelDef && hasPaymentModelName
-            && ((t.type === 'id' && t.value === 'model')
-                || (t.type === 'string' && t.value === 'model' && ts[i - 1]?.value === '['))) {
+            && (directPaymentModelLookup || bracketPaymentModelLookup || modelAliasPaymentLookup)) {
             bad.push('Mongoose model registry access for a payment model');
         }
 

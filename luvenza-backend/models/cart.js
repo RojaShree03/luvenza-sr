@@ -17,6 +17,10 @@ const checkoutSchema = new mongoose.Schema({
             ref: 'Product',
             required: true
         },
+        customizationId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Customization'
+        },
         productName: { type: String, required: true },
         quantity: { type: Number, required: true, min: 1 },
         selectedSize: { type: String, required: true },
@@ -29,6 +33,10 @@ const checkoutSchema = new mongoose.Schema({
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Product',
             required: true
+        },
+        customizationId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Customization'
         },
         quantity: { type: Number, required: true, min: 1 },
         selectedSize: { type: String, required: true }
@@ -49,6 +57,11 @@ const cartSchema = new mongoose.Schema({
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Product',
             required: true
+        },
+
+        customizationId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Customization'
         },
 
         quantity: {

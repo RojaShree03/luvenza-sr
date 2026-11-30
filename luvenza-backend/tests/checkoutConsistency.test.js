@@ -694,7 +694,7 @@ test('checkout index readiness fails closed when the required unique index is ab
 test('checkout index readiness accepts only the customer-scoped unique partial index', async () => {
     const collection = { listIndexes: () => ({ toArray: async () => [
         {
-            name: 'customerId_1_checkoutKey_1',
+            name: 'uniq_order_customer_checkout_key',
             key: { customerId: 1, checkoutKey: 1 },
             unique: true,
             partialFilterExpression: { checkoutKey: { $type: 'string' } }

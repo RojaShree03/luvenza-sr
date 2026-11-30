@@ -1,6 +1,13 @@
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+if (process.env.LUVENZA_INTEGRATION_MODE !== '1') dotenv.config();
+
+if (process.env.LUVENZA_INTEGRATION_MODE === '1') {
+    const mongoose = require('mongoose');
+    require('./config/integrationConfig').configureMongooseForIntegration(mongoose);
+}
+
 const helmet = require('helmet');
 const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
@@ -15,6 +22,7 @@ const cartRoutes = require('./routes/cartRoutes');
 const measurementRoutes = require('./routes/measurementRoutes');
 const customizationRoutes = require('./routes/customizationRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const { verifyPaymentIndexReadiness } = require('./repositories/paymentIndexReadinessRepository');
 
 const adminCustomerRoutes = require("./routes/adminCustomerRoutes");
 const collectionRoutes = require("./routes/collectionRoutes");
@@ -24,18 +32,20 @@ const designerRequestRoutes = require("./routes/designerRequestRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const deliveryRoutes = require("./routes/deliveryRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
-const orderRoutes = require("./routes/orderRoutes");
 const tailorRoutes = require("./routes/tailorRoutes");
 const paymentWebhookRoutes = require("./routes/paymentWebhookRoutes");
-const { loadRuntimeConfig } = require('./config/runtimeConfig');
-const { ensurePaymentIndexes } = require('./config/paymentIndexReadiness');
-
-dotenv.config();
 
 const app = express();
 
+const allowedFrontendOrigins = new Set(
+    (process.env.FRONTEND_URL || 'http://localhost:5173')
+        .split(',')
+        .map(origin => origin.trim())
+        .filter(Boolean)
+);
+
 app.use(cors({
-    origin: "http://localhost:5173",
+    origin: (origin, callback) => callback(null, !origin || allowedFrontendOrigins.has(origin)),
     credentials: true
 }));
 
@@ -46,6 +56,7 @@ app.use(helmet());
 app.use(morgan("dev"));
 app.use(cookieParser());
 
+app.use('/api/tryon', require('./routes/tryonRoutes'));
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/users', userRoutes);
@@ -75,8 +86,8 @@ const startServer = async()=>{
     try{
         const runtimeConfig = validateRuntimeConfig();
         await connectDB(runtimeConfig.mongodbUri);
-
-        app.listen(runtimeConfig.port,()=>{
+        await verifyPaymentIndexReadiness();
+        app.listen(runtimeConfig.port, runtimeConfig.host, () => {
             console.log(`Server is running in the port: ${runtimeConfig.port}`);
             
         })
@@ -86,4 +97,6 @@ const startServer = async()=>{
     }
 }
 
-startServer();
+if (require.main === module) startServer();
+
+module.exports = { app, startServer };

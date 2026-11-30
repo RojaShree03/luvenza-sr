@@ -83,6 +83,10 @@ const login = async (req, res) => {
             });
         }
 
+        if (!user.isActive || (['tailor', 'deliver_partner'].includes(user.role) && !user.isApproved)) {
+            return res.status(403).json({ success: false, message: 'Account is inactive or not approved' });
+        }
+
         return res.status(200).json({
             success: true,
             message: 'Login Successful',
@@ -315,6 +319,7 @@ const resetPassword = async (req, res) => {
 
         // 10. Update password
         user.password = hashedPassword;
+        user.passwordChangedAt = new Date();
 
         // 11. Clear OTP and security fields
         user.resetPasswordOTP = null;

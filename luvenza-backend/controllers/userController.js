@@ -99,6 +99,9 @@ const createProfile = async (req, res) => {
 // PUT - Update profile
 const updateProfile = async (req, res) => {
     try {
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({ success: false, message: 'Profile payload must be an object' });
+        }
         const user = await User.findById(req.user._id);
 
         if (!user) {
@@ -115,6 +118,14 @@ const updateProfile = async (req, res) => {
                     message: `Cannot update ${field}`
                 });
             }
+        }
+
+        if ((req.body.personalDetails !== undefined || req.body.address !== undefined)
+            && validateProfilePayload({
+                personalDetails: req.body.personalDetails ?? {},
+                address: req.body.address ?? {}
+            })) {
+            return res.status(400).json({ success: false, message: 'Personal details and address must be safe objects' });
         }
 
         if (req.body.name !== undefined || req.body.username !== undefined) user.name = req.body.name ?? req.body.username;

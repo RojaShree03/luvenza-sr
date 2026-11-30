@@ -3,7 +3,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Payment = require('../models/payment');
-const { REQUIRED_INDEXES, verifyPaymentIndexes } = require('../config/paymentIndexReadiness');
+const paymentRepository = require('../repositories/paymentRepository');
+const PaymentWebhookEvent = require('../models/paymentWebhookEvent');
+const { PAYMENT_STATUSES, PAYMENT_TRANSITIONS, WEBHOOK_EVENT_STATUSES, canTransitionPaymentStatus, canTransitionWebhookEventStatus } = require('../utils/paymentState');
+const { authorizeWebhookQuery } = require('../utils/webhookTransitionAuthorization');
+const { __testOnly: { createPaymentRepository } } = require('../repositories/paymentRepository');
+const { __testOnly: { createPaymentWebhookEventRepository } } = require('../repositories/paymentWebhookEventRepository');
+const {
+    REQUIRED_INDEXES,
+    PAYMENT_REQUIRED_INDEXES,
+    WEBHOOK_REQUIRED_INDEXES,
+    verifyPaymentIndexes
+} = require('../config/paymentIndexReadiness');
 
 const orderId = '64b000000000000000000501';
 const customerId = '64b000000000000000000502';
@@ -58,8 +69,11 @@ test('Payment repository allocates attempts and transitions state with a version
 
     const repository = createPaymentRepository(FakePaymentModel);
     assert.deepEqual(Object.keys(repository).sort(), [
-        'createPaymentAttempt', 'createPaymentAttemptWithResult',
-        'findActivePaymentAttempt', 'findPaymentAttemptById', 'transitionPaymentState'
+        'associateProviderOrder', 'cancelIfNoActivePayment', 'createPaymentAttempt',
+        'createPaymentAttemptWithResult', 'findActivePaymentAttempt',
+        'findPaymentAttemptById', 'findPaymentAttemptByProviderOrder', 'findPaymentAttemptByReceipt',
+        'findRecentPaymentAttempts',
+        'recordProviderFailure', 'recordVerifiedCapture', 'transitionPaymentState'
     ]);
     const attempt = await repository.createPaymentAttempt({
         orderId, customerId, idempotencyKey: 'repo-payment-attempt-1', amountMinor: 12500, currency: 'INR'
@@ -175,8 +189,8 @@ test('verified webhook event creation is idempotent and preserves existing proce
 });
 
 const indexesFromRequirements = requirements => requirements.map((required, index) => ({
-    name: `index_${index}`,
-    key: Object.fromEntries(required.key),
+    name: required.name || `index_${index}`,
+    key: { ...required.key },
     ...(required.unique ? { unique: true } : {}),
     ...(required.partialFilterExpression
         ? { partialFilterExpression: structuredClone(required.partialFilterExpression) }
@@ -563,14 +577,17 @@ test('webhook query guard rejects pending directly transitioning to processed', 
         }) } };
     authorizeWebhookQuery(query, 'complete');
     await assert.rejects(
-        verifyPaymentIndexes({ listIndexes: () => ({ toArray: async () => indexes }) }),
+        verifyPaymentIndexes(collectionWithIndexes([])),
         { code: 'PAYMENT_INDEX_NOT_READY' }
     );
 });
 
 test('startup readiness accepts the declared index set', async () => {
-    const indexes = REQUIRED_INDEXES.map((index) => ({ ...index, key: { ...index.key } }));
-    assert.equal(await verifyPaymentIndexes({ listIndexes: () => ({ toArray: async () => indexes }) }), true);
+    const paymentIndexes = indexesFromRequirements(PAYMENT_REQUIRED_INDEXES);
+    const webhookIndexes = indexesFromRequirements(WEBHOOK_REQUIRED_INDEXES);
+    assert.equal(await verifyPaymentIndexes(
+        collectionWithIndexes(paymentIndexes), collectionWithIndexes(webhookIndexes)
+    ), true);
 });
 
 test('payment readiness fails closed when the active Order reservation index is missing', async () => {
