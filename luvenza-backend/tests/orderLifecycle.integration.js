@@ -11,6 +11,7 @@ const { config } = prepareIntegrationProcess({ requireRazorpayCredentials: true 
 const { app } = require('../server');
 const User = require('../models/user');
 const Product = require('../models/product');
+const Measurement = require('../models/measurement');
 const Order = require('../models/order');
 const PaymentRepository = require('../repositories/paymentRepository');
 
@@ -53,6 +54,89 @@ test.before(async () => {
 test.after(async () => {
     if (listener) await new Promise(resolve => listener.close(resolve));
     await mongoose.disconnect();
+});
+
+test('synthetic customer can register, log in, browse, wishlist, save a design, and check out', async () => {
+    const run = crypto.randomUUID();
+    const email = `acceptance-${run}@example.invalid`;
+    const password = 'AcceptancePass-902!';
+    const registered = await responseData(await fetch(`${baseUrl}/auth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            name: 'Synthetic Acceptance Customer',
+            email,
+            phone: `9${String(Date.now()).slice(-9)}`,
+            password,
+            role: 'admin'
+        })
+    }));
+    assert.equal(registered.user.role, 'customer', 'public registration always creates a customer');
+
+    const login = await responseData(await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password })
+    }));
+    assert.ok(login.token);
+    assert.equal(login.user.role, 'customer');
+    const current = await request('/auth/me', login.token);
+    assert.equal(current.user.email, email);
+
+    const product = await Product.create({
+        productName: `Acceptance published garment ${run.slice(0, 8)}`,
+        catalogueVisibility: 'storefront',
+        image: '/images/catalogue/oat-dress.jpg',
+        category: 'dress',
+        pricing: { newPrice: 125, strikePrice: 150, discountPercentage: 17 },
+        shortContent: ['synthetic acceptance fixture'],
+        features: ['synthetic fabric'],
+        availableSizes: ['M'],
+        longDescription: 'Synthetic published product for integration acceptance.'
+    });
+    const catalogue = await request('/products?catalogue=storefront', login.token);
+    assert.ok(catalogue.products.some(item => String(item._id) === String(product._id)));
+    const details = await request(`/products/${product._id}`, login.token);
+    assert.equal(String(details.product._id), String(product._id));
+
+    await request('/wishlist', login.token, { method: 'POST', body: { productId: String(product._id) } });
+    const wishlist = await request('/wishlist', login.token);
+    assert.ok(wishlist.wishlist.products.some(item => String(item.productId._id) === String(product._id)));
+    await request(`/wishlist/${product._id}`, login.token, { method: 'DELETE' });
+    const cleared = await request('/wishlist', login.token);
+    assert.equal(cleared.wishlist.products.length, 0);
+
+    const measurement = await responseData(await fetch(`${baseUrl}/measurements`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${login.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ profileName: 'Acceptance profile', measurements: { bust: 90, waist: 72, hip: 96, unit: 'cm' } })
+    }));
+    const design = await request('/customizations', login.token, {
+        method: 'POST',
+        body: {
+            productId: String(product._id), measurementId: measurement.measurement._id,
+            customizationName: 'Acceptance design',
+            designOptions: { fabric: { name: 'Linen', visual: 'linen' } }
+        }
+    });
+    const reopened = await request('/customizations', login.token);
+    assert.ok(reopened.customizations.some(item => String(item._id) === String(design.customization._id)));
+    await request(`/customizations/${design.customization._id}`, login.token, {
+        method: 'PUT', body: { customizationName: 'Acceptance design edited' }
+    });
+    const edited = await request(`/customizations/${design.customization._id}`, login.token);
+    assert.equal(edited.customization.customizationName, 'Acceptance design edited');
+
+    const cart = await request('/cart', login.token, {
+        method: 'POST',
+        body: { productId: String(product._id), customizationId: String(design.customization._id), quantity: 1, selectedSize: 'M' }
+    });
+    assert.equal(cart.cart.items[0].measurementSnapshot.unit, 'cm');
+    const placed = await request('/orders', login.token, {
+        method: 'POST', headers: { 'Idempotency-Key': `acceptance-checkout-${run}` }
+    });
+    assert.equal(placed.order.items[0].measurementSnapshot.unit, 'cm');
+    assert.equal(placed.order.items[0].measurementSnapshot.bust, 90);
 });
 
 test('synthetic customer order reaches Delivered only through authenticated admin, tailor and delivery workflows', async () => {

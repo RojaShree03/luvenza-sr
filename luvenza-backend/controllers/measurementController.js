@@ -1,5 +1,32 @@
 const Measurement = require('../models/measurement');
 
+const measurementBoundsCm = {
+    height: [100, 230], bust: [50, 180], waist: [40, 180], hip: [50, 200],
+    shoulder: [20, 65], sleeveLength: [10, 90], armhole: [15, 80], dressLength: [30, 180]
+};
+const validateMeasurementInput = measurements => {
+    if (!measurements || typeof measurements !== 'object' || Array.isArray(measurements)) return 'Measurements are required';
+    if (!['cm', 'inches'].includes(measurements.unit)) return 'Choose cm or inches for these measurements';
+    const factor = measurements.unit === 'inches' ? 2.54 : 1;
+    let provided = 0;
+    for (const [key, raw] of Object.entries(measurements)) {
+        if (key === 'unit' || raw === '' || raw === null || raw === undefined) continue;
+        const bounds = measurementBoundsCm[key];
+        if (!bounds || !Number.isFinite(Number(raw))) return `Invalid ${key} measurement`;
+        provided += 1;
+        const valueCm = Number(raw) * factor;
+        if (valueCm < bounds[0] || valueCm > bounds[1]) return `${key} must be between ${bounds[0]} and ${bounds[1]} cm`;
+    }
+    if (!provided) return 'Enter at least one measurement';
+    return null;
+};
+
+const validateProfileName = value => {
+    if (typeof value !== 'string' || !value.trim()) return 'Profile name is required';
+    if (value.trim().length > 100) return 'Profile name must be 100 characters or fewer';
+    return null;
+};
+
 // GET - View all measurement profiles
 const getMeasurements = async (req, res) => {
     try {
@@ -49,11 +76,14 @@ const createMeasurement = async (req, res) => {
     try {
         const { profileName, measurements } = req.body;
 
-        if (!profileName || !measurements) {
+        const nameError = validateProfileName(profileName);
+        if (nameError || !measurements) {
             return res.status(400).json({
-                message: 'Profile name and measurements are required'
+                message: nameError || 'Profile name and measurements are required'
             });
         }
+        const measurementError = validateMeasurementInput(measurements);
+        if (measurementError) return res.status(400).json({ message: measurementError });
 
         const newMeasurement = await Measurement.create({
             userId: req.user._id,
@@ -90,10 +120,14 @@ const updateMeasurement = async (req, res) => {
         }
 
         if (profileName !== undefined) {
-            measurement.profileName = profileName;
+            const nameError = validateProfileName(profileName);
+            if (nameError) return res.status(400).json({ message: nameError });
+            measurement.profileName = profileName.trim();
         }
 
         if (measurements !== undefined) {
+            const measurementError = validateMeasurementInput(measurements);
+            if (measurementError) return res.status(400).json({ message: measurementError });
             measurement.measurements = measurements;
         }
 
@@ -140,5 +174,7 @@ module.exports = {
     getMeasurementById,
     createMeasurement,
     updateMeasurement,
-    deleteMeasurement
+    deleteMeasurement,
+    validateMeasurementInput,
+    validateProfileName
 };

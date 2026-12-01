@@ -5,7 +5,8 @@ import api, { getErrorMessage } from "../services/api";
 import ProductImage from "../components/ProductImage";
 import "./Storefront.css";
 
-const categoryNames = { dress: "Dresses", top: "Tops & blouses", trousers: "Trousers" };
+const categoryNames = { dress: "Dresses", top: "Tops & blouses", trousers: "Trousers", "co-ord": "Co-ord sets" };
+const collectionNames = { western: 'Western Wear', ethnic: 'Ethnic Wear', 'blouse-studio': 'Blouse Studio', 'evening-party': 'Evening & Party', workwear: 'Workwear', everyday: 'Everyday Essentials', festive: 'Festive Collection', 'co-ord': 'Co-ord Sets' };
 const money = value => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(value ?? 0);
 const sizeOrder = ["XS", "S", "M", "L", "XL", "XXL"];
 const swatchInk = hex => {
@@ -19,6 +20,7 @@ export default function VisualShopPage() {
   const [saved, setSaved] = useState(new Set());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  const [collection, setCollection] = useState("");
   const [color, setColor] = useState("");
   const [size, setSize] = useState("");
   const [budget, setBudget] = useState("");
@@ -45,16 +47,16 @@ export default function VisualShopPage() {
   const sizes = useMemo(() => sizeOrder.filter(value => products.some(p => p.availableSizes?.includes(value))), [products]);
   const filtered = useMemo(() => {
     const matches = products.filter(product => {
-      const text = [product.productName, product.longDescription, ...(product.shortContent || []), ...(product.features || [])].join(" ").toLowerCase();
+      const text = [product.productName, product.longDescription, ...(product.shortContent || []), ...(product.features || []), ...(product.searchTags || [])].join(" ").toLowerCase();
       const price = product.pricing?.newPrice || 0;
-      return (!query || text.includes(query.toLowerCase())) && (!category || product.category === category)
+      return (!query || text.includes(query.toLowerCase())) && (!category || product.category === category) && (!collection || product.collectionKey === collection)
         && (!color || product.colors?.some(item => item.name === color)) && (!size || product.availableSizes?.includes(size))
         && (!budget || (budget === "under2000" ? price < 2000 : budget === "2000to4000" ? price >= 2000 && price <= 4000 : price > 4000));
     });
     return [...matches].sort((a, b) => sort === "priceLow" ? a.pricing.newPrice - b.pricing.newPrice : sort === "priceHigh" ? b.pricing.newPrice - a.pricing.newPrice : sort === "name" ? a.productName.localeCompare(b.productName) : 0);
-  }, [products, query, category, color, size, budget, sort]);
-  const activeFilters = [category, color, size, budget].filter(Boolean).length;
-  function clearFilters() { setCategory(""); setColor(""); setSize(""); setBudget(""); setQuery(""); }
+  }, [products, query, category, collection, color, size, budget, sort]);
+  const activeFilters = [category, collection, color, size, budget].filter(Boolean).length;
+  function clearFilters() { setCategory(""); setCollection(""); setColor(""); setSize(""); setBudget(""); setQuery(""); }
   async function toggleWishlist(product) {
     const id = String(product._id); if (wishlistBusy.has(id)) return;
     const exists = saved.has(id); setError(""); setNotice("");
@@ -83,6 +85,7 @@ export default function VisualShopPage() {
     <section id="the-edit" className="collection-edit" aria-labelledby="edit-title">
       <div className="collection-section-heading"><div><p className="collection-eyebrow">A wardrobe, thoughtfully chosen</p><h2 id="edit-title">The collection</h2></div><Link to="/app/wishlist" className="collection-text-link"><Heart size={15} /> Your wishlist</Link></div>
       <div className="collection-toolbar"><div className="collection-tabs" aria-label="Product categories"><button type="button" aria-pressed={!category} onClick={() => setCategory("")}>All pieces</button>{Object.entries(categoryNames).map(([value, label]) => <button type="button" key={value} aria-pressed={category === value} onClick={() => setCategory(value)}>{label}</button>)}</div><button type="button" className="collection-filter-toggle" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}><SlidersHorizontal size={15} /> Filters{activeFilters ? ` (${activeFilters})` : ""}</button></div>
+      <div className="collection-curations" role="group" aria-label="Shop by collection"><button type="button" aria-pressed={!collection} onClick={() => setCollection('')}>Every collection</button>{Object.entries(collectionNames).filter(([key]) => products.some(product => product.collectionKey === key)).map(([key, name]) => <button type="button" key={key} aria-pressed={collection === key} onClick={() => setCollection(key)}>{name}</button>)}</div>
       {error && <p role="alert" className="collection-alert collection-alert-error">{error}</p>}{notice && <p role="status" className="collection-alert collection-alert-success"><Check size={16} />{notice} <Link to="/app/cart">View bag</Link></p>}
       <div className="collection-layout">
         <aside className={`collection-filters ${showFilters ? "is-open" : ""}`} aria-label="Collection filters"><div className="collection-filter-heading"><h3>Refine your edit</h3>{activeFilters > 0 && <button type="button" onClick={clearFilters}>Clear all</button>}</div><label className="collection-search"><Search size={16} /><input aria-label="Search the collection" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find your next piece" /></label><div className="collection-filter-group"><label htmlFor="collection-category">Category</label><select id="collection-category" value={category} onChange={event => setCategory(event.target.value)}><option value="">All pieces</option>{Object.entries(categoryNames).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></div><div className="collection-filter-group"><p>Colour</p><div className="collection-filter-colors">{colors.map(item => <button type="button" key={item.name} title={item.name} aria-label={`Filter colour ${item.name}`} aria-pressed={color === item.name} onClick={() => setColor(color === item.name ? "" : item.name)}><span style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(item.hex) ? item.hex : "#e5cbd5" }}>{color === item.name && <Check size={13} style={{ color: swatchInk(item.hex) }} />}</span><small>{item.name}</small></button>)}</div></div><div className="collection-filter-group"><p>Size</p><div className="collection-filter-sizes">{sizes.map(value => <button key={value} type="button" aria-label={`Filter size ${value}`} aria-pressed={size === value} onClick={() => setSize(size === value ? "" : value)}>{value}</button>)}</div><Link className="collection-size-guide" to="/app/measurements">Find your fit <ArrowUpRight size={12} /></Link></div><div className="collection-filter-group"><label htmlFor="collection-budget">Price</label><select id="collection-budget" value={budget} onChange={event => setBudget(event.target.value)}><option value="">All prices</option><option value="under2000">Under ₹2,000</option><option value="2000to4000">₹2,000 – ₹4,000</option><option value="over4000">Over ₹4,000</option></select></div><div className="collection-filter-note">Thoughtful fabrics. Distinctive silhouettes. Choose a piece, then make the details your own.</div></aside>

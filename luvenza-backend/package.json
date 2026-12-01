@@ -18,6 +18,7 @@
         "start:integration": "node server.integration.js",
         "start": "node server.js",
         "dev": "nodemon server.js",
+        "dev:demo": "node --env-file=.env.demo scripts/startDemo.js",
         "seed:demo": "node scripts/seedDemo.js"
     },
     "dependencies": {

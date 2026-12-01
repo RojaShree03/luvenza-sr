@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { validateRuntimeConfig } = require('../config/runtimeConfig');
 const { assertDemoUri, assertScopedDemoUser } = require('../scripts/provisionAcademicDemoDatabase');
+const { environmentForDemo } = require('../scripts/startDemo');
 
 const validDemoEnv = overrides => ({
     MONGODB_URI: 'mongodb+srv://demo-user:secret@example.mongodb.net/luvenza_demo?retryWrites=true',
@@ -21,6 +22,15 @@ test('academic demo config accepts only the isolated demo database and a Razorpa
     const config = validateRuntimeConfig(validDemoEnv());
     assert.equal(config.demoMode, true);
     assert.equal(config.razorpayKeyId, 'rzp_test_demo_key');
+});
+
+test('dev:demo forces demo protections even when inherited environment disables them', () => {
+    const env = environmentForDemo({
+        MONGODB_URI: 'mongodb+srv://demo-user:secret@example.mongodb.net/luvenza_demo?retryWrites=true',
+        DEMO_MODE: '0'
+    });
+    assert.equal(env.DEMO_MODE, '1');
+    assert.throws(() => environmentForDemo({ MONGODB_URI: 'mongodb://localhost/luvenza' }), /must target exactly luvenza_demo/);
 });
 
 test('academic demo config rejects the development and integration databases without exposing their URIs', () => {

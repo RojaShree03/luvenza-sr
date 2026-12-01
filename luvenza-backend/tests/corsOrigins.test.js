@@ -43,3 +43,15 @@ test('registration preflight allows the hosted frontend and rejects unrelated or
     const rejected = await preflight('https://unrelated.example');
     assert.equal(rejected.headers.get('access-control-allow-origin'), null);
 });
+
+test('development preflight allows only the known local Vite origins', async t => {
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const endpoint = `http://127.0.0.1:${server.address().port}/api/auth/login`;
+    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5175', 'http://127.0.0.1:5175']) {
+        const response = await fetch(endpoint, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type,authorization' } });
+        assert.equal(response.status, 204, origin);
+        assert.equal(response.headers.get('access-control-allow-origin'), origin);
+    }
+});

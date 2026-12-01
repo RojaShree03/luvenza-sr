@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { Check, ChevronDown, Info, Ruler, Save } from "lucide-react";
 import api, { getErrorMessage } from "../services/api";
 import MeasurementGuide from "./MeasurementGuide";
-import { MEASUREMENT_FIELDS, SIZE_CHARTS, SIZES, convertMeasurements, convertValue, measurementPayload, standardMeasurements, validateMeasurements } from "../data/measurementCharts.mjs";
+import { MEASUREMENT_FIELDS, SIZE_CHARTS, SIZES, convertMeasurements, convertValue, formatMeasurement, measurementPayload, standardMeasurements, validateMeasurements } from "../data/measurementCharts.mjs";
 
 const blank = () => Object.fromEntries(MEASUREMENT_FIELDS.map(({ key }) => [key, ""]));
 const categoryKey = category => SIZE_CHARTS[category] ? category : /bottom|trouser|skirt/i.test(category) ? "bottoms" : /top|blouse|shirt/i.test(category) ? "tops" : "one-pieces";
@@ -17,6 +17,7 @@ export default function MeasurementEditor({ profiles = [], onSaved, category = "
   const [profileName, setProfileName] = useState("My perfect fit");
   const [savedProfiles, setSavedProfiles] = useState(profiles);
   const [savedId, setSavedId] = useState("");
+  const [editingId, setEditingId] = useState("");
   const [activeGuide, setActiveGuide] = useState("bust");
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
@@ -30,7 +31,19 @@ export default function MeasurementEditor({ profiles = [], onSaved, category = "
     }).catch(reason => { if (active) setErrors({ general: getErrorMessage(reason) }); });
     return () => { active = false; };
   }, []);
-  function changeMode(next) { setMode(next); setErrors({}); setMessage(""); }
+  function changeMode(next) { setMode(next); setErrors({}); setMessage(""); setEditingId(""); }
+  function editProfile(profile, confirmedUnit = profile.measurements?.unit) {
+    if (!['cm', 'inches'].includes(confirmedUnit)) return;
+    const raw = profile.measurements || {};
+    setUnit(confirmedUnit);
+    setValues(Object.fromEntries(MEASUREMENT_FIELDS.map(({ key }) => [key, raw[key] ?? ""])));
+    setProfileName(profile.profileName || "My perfect fit");
+    setEditingId(profile._id);
+    setSavedId(profile._id);
+    setErrors({});
+    setMessage(raw.unit ? "Editing this profile. Saving updates the existing profile." : "Unit confirmed for this profile. Values were kept as entered; saving will record the unit.");
+    setMode("custom");
+  }
   function selectSize(next, nextCategory = garment) {
     setSize(next); setValues(standardMeasurements(nextCategory, next, unit));
     setProfileName(`${SIZE_CHARTS[nextCategory].shortLabel} · ${next}`);
@@ -54,11 +67,13 @@ export default function MeasurementEditor({ profiles = [], onSaved, category = "
     if (Object.keys(validation).length) return;
     setSaving(true);
     try {
-      const { data } = await api.post("/measurements", { profileName: profileName.trim(), measurements: measurementPayload(values, unit) });
+      const request = { profileName: profileName.trim(), measurements: measurementPayload(values, unit) };
+      const { data } = editingId ? await api.put(`/measurements/${editingId}`, request) : await api.post("/measurements", request);
       const saved = data.measurement || data.data?.measurement;
       if (!saved?._id) throw new Error("The saved profile could not be confirmed. Refresh your profiles before retrying.");
-      setSavedProfiles(current => [saved, ...current.filter(item => item._id !== saved._id)]);
+      setSavedProfiles(current => editingId ? current.map(item => item._id === saved._id ? saved : item) : [saved, ...current.filter(item => item._id !== saved._id)]);
       setSavedId(saved._id);
+      setEditingId(saved._id);
       setMessage("Your measurement profile is saved and ready for your design.");
       onSaved?.(saved);
     } catch (reason) { setErrors({ general: getErrorMessage(reason) }); }
@@ -77,8 +92,8 @@ export default function MeasurementEditor({ profiles = [], onSaved, category = "
       {mode === "saved" ? <div className="mt-5 space-y-4">
         <label className="block text-sm font-medium text-plum-900">Choose an existing profile<select value={savedId} onChange={event => setSavedId(event.target.value)} className="field mt-2"><option value="">Select saved measurements</option>{savedProfiles.map(item => <option value={item._id} key={item._id}>{item.profileName}</option>)}</select></label>
         {!savedProfiles.length && <p className="rounded-xl border border-dashed border-plum-200 p-4 text-sm text-stone-600">You have no saved profiles yet. Choose Standard size or Custom measurements to create your first.</p>}
-        {saved && <><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{MEASUREMENT_FIELDS.filter(({ key }) => saved.measurements?.[key] !== undefined && saved.measurements?.[key] !== "").map(field => <div key={field.key} className="rounded-xl bg-[#f7f2f3] p-3"><p className="text-xs text-stone-600">{field.label}</p><p className="mt-1 text-lg font-semibold text-plum-900">{saved.measurements[field.key]} <span className="text-xs font-normal">{saved.measurements.unit === "inches" ? "in" : "cm"}</span></p></div>)}</div>
-          <div className="flex flex-wrap gap-2">{onSaved && embedded && <button className="btn-primary" type="button" onClick={() => { onSaved(saved); setMessage("Saved profile selected for your design."); }}>Use this profile</button>}<button className="btn-secondary" type="button" onClick={() => { const nextUnit = saved.measurements?.unit === "inches" ? "inches" : "cm"; setUnit(nextUnit); setValues({ ...blank(), ...saved.measurements }); setProfileName(`${saved.profileName} copy`); changeMode("custom"); }}>Edit a copy</button></div></>}
+        {saved && <><p className={`rounded-xl p-3 text-sm ${saved.measurements?.unit ? "bg-[#f7f2f3] text-stone-700" : "bg-amber-50 text-amber-900"}`}>{saved.measurements?.unit ? `Values recorded in ${saved.measurements.unit === "cm" ? "centimetres" : "inches"}.` : "This historical profile has no recorded unit. The original unit is unknown; the values below are shown without conversion."}</p><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{MEASUREMENT_FIELDS.filter(({ key }) => saved.measurements?.[key] !== undefined && saved.measurements?.[key] !== "").map(field => <div key={field.key} className="rounded-xl bg-[#f7f2f3] p-3"><p className="text-xs text-stone-600">{field.label}</p><p className="mt-1 text-lg font-semibold text-plum-900">{formatMeasurement(saved.measurements[field.key], saved.measurements.unit, true)}</p></div>)}</div>
+          {!saved.measurements?.unit ? <div className="rounded-xl border border-amber-200 p-4"><p className="text-sm font-semibold text-amber-950">Confirm the unit before using this profile</p><p className="mt-1 text-xs leading-5 text-amber-900">Choose the unit these existing numbers were originally entered in. This will not convert them; it records your confirmation when you save the correction.</p><div className="mt-3 flex flex-wrap gap-2"><button className="btn-secondary" type="button" onClick={() => editProfile(saved, "cm")}>These values are centimetres</button><button className="btn-secondary" type="button" onClick={() => editProfile(saved, "inches")}>These values are inches</button></div></div> : <div className="flex flex-wrap gap-2">{onSaved && embedded && <button className="btn-primary" type="button" onClick={() => { onSaved(saved); setMessage("Saved profile selected for your design."); }}>Use this profile</button>}<button className="btn-secondary" type="button" onClick={() => editProfile(saved)}>Edit profile</button></div>}</>}
       </div> : <form onSubmit={save} className="mt-5 space-y-5" noValidate>
         <fieldset disabled={saving} className="space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4"><div className="flex flex-wrap gap-2" aria-label="Garment size chart">{Object.entries(SIZE_CHARTS).map(([key, item]) => <button type="button" key={key} aria-pressed={garment === key} onClick={() => changeGarment(key)} className={`rounded-full border px-3 py-2 text-xs font-semibold ${garment === key ? "border-plum-700 bg-plum-700 text-white" : "border-plum-200 text-plum-800 hover:bg-plum-50"}`}>{item.shortLabel}</button>)}</div><div className="inline-flex rounded-full border border-plum-200 p-1" aria-label="Measurement units">{["cm", "inches"].map(value => <button type="button" key={value} aria-pressed={unit === value} onClick={() => changeUnit(value)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${unit === value ? "bg-plum-100 text-plum-900" : "text-stone-600"}`}>{value === "cm" ? "cm" : "inches"}</button>)}</div></div>
@@ -90,7 +105,7 @@ export default function MeasurementEditor({ profiles = [], onSaved, category = "
             <aside className="self-start xl:sticky xl:top-24"><MeasurementGuide field={activeGuide} /></aside>
           </div>
           <p className="rounded-xl border border-plum-100 p-3 text-xs leading-5 text-stone-600">Bust, waist and hip are body measurements. Sleeve and garment lengths express your preferred finished length. The studio adds garment-specific wearing ease and confirms final dimensions; a saved body size is not a finished garment size.</p>
-          <button type="submit" className="btn-primary" disabled={saving}><Save size={15} />{saving ? "Saving your fit…" : "Save measurement profile"}</button>
+          <button type="submit" className="btn-primary" disabled={saving}><Save size={15} />{saving ? "Saving your fit…" : editingId ? "Update measurement profile" : "Save measurement profile"}</button>
         </fieldset>
       </form>}
     </div>

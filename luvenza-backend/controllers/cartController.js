@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Cart = require('../models/cart');
 const Customization = require('../models/customization');
+const Measurement = require('../models/measurement');
 const { recoverExpiredCheckoutForUser } = require('./orderController');
 
 const respondCartMutationError = (res, error) => {
@@ -48,6 +49,8 @@ const addToCart = async (req, res) => {
             });
         }
 
+        let designSnapshot;
+        let measurementSnapshot;
         if (customizationId !== undefined) {
             if (!mongoose.Types.ObjectId.isValid(customizationId)) {
                 return res.status(400).json({ message: 'Invalid customization ID' });
@@ -60,6 +63,14 @@ const addToCart = async (req, res) => {
             if (!ownedCustomization) {
                 return res.status(404).json({ message: 'Customization not found for this product' });
             }
+            const measurement = await Measurement.findOne({
+                _id: ownedCustomization.measurementId,
+                userId: req.user._id
+            });
+            if (!measurement) return res.status(404).json({ message: 'Customization measurements not found' });
+            if (!measurement.measurements?.unit) return res.status(400).json({ message: 'Confirm the measurement unit before adding this design to your cart' });
+            designSnapshot = JSON.parse(JSON.stringify(ownedCustomization.designOptions || {}));
+            measurementSnapshot = JSON.parse(JSON.stringify(measurement.measurements?.toObject?.() || measurement.measurements || {}));
         }
 
         let cart = await Cart.findOne({
@@ -82,7 +93,9 @@ const addToCart = async (req, res) => {
         const existingItem = cart.items.find(item =>
             item.productId.toString() === productId &&
             item.selectedSize === selectedSize &&
-            String(item.customizationId || '') === String(customizationId || '')
+            String(item.customizationId || '') === String(customizationId || '') &&
+            JSON.stringify(item.designSnapshot ?? null) === JSON.stringify(designSnapshot ?? null) &&
+            JSON.stringify(item.measurementSnapshot ?? null) === JSON.stringify(measurementSnapshot ?? null)
         );
 
         if (existingItem) {
@@ -91,6 +104,7 @@ const addToCart = async (req, res) => {
             cart.items.push({
                 productId,
                 ...(customizationId ? { customizationId } : {}),
+                ...(designSnapshot ? { designSnapshot, measurementSnapshot } : {}),
                 quantity,
                 selectedSize
             });

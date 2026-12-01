@@ -5,6 +5,7 @@ const guideLines = {
   waist: { x1: 79, y1: 149, x2: 141, y2: 149 },
   hip: { x1: 66, y1: 180, x2: 154, y2: 180 },
   shoulder: { x1: 73, y1: 85, x2: 147, y2: 85 },
+  armhole: { x1: 72, y1: 105, x2: 148, y2: 105 },
   sleeveLength: { x1: 152, y1: 90, x2: 183, y2: 200 },
   dressLength: { x1: 98, y1: 82, x2: 98, y2: 286 },
   height: { x1: 34, y1: 32, x2: 34, y2: 320 }

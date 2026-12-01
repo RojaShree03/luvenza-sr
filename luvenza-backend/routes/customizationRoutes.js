@@ -4,6 +4,7 @@ const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
 
 const {
+    getCustomizationOptions,
     getCustomizations,
     getCustomizationById,
     createCustomization,
@@ -11,6 +12,7 @@ const {
     deleteCustomization
 } = require('../controllers/customizationController');
 
+router.get('/options', authMiddleware, getCustomizationOptions);
 router.get('/', authMiddleware, getCustomizations);
 router.get('/:id', authMiddleware, getCustomizationById);
 router.post('/', authMiddleware, createCustomization);

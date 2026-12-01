@@ -26,7 +26,8 @@ const measurementSchema = new mongoose.Schema({
         unit: {
             type: String,
             enum: ['inches', 'cm'],
-            default: 'inches'
+            // Historical profiles can have no recorded unit. Never infer one.
+            default: undefined
         }
     }
 

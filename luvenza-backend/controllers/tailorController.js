@@ -25,6 +25,11 @@ const getAssignedOrders = async (req, res) => {
                 select: 'customizationName status designOptions measurementId',
                 populate: { path: 'measurementId' }
             })
+            .populate({
+                path: 'items.customizationId',
+                select: 'customizationName designOptions measurementId',
+                populate: { path: 'measurementId' }
+            })
             .sort({ createdAt: -1 });
         res.status(200).json({ count: orders.length, orders });
     } catch (error) {

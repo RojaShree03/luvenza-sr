@@ -11,6 +11,12 @@ const { getAllProducts,
 const authMiddleware = require('../middleware/authMiddleware');
 const authorizeRoles = require('../middleware/roleMiddleware');
 
+// Published storefront data is read-only and contains no customer-specific fields.
+// Keep the unfiltered product listing behind staff/customer authentication.
+router.get('/', (req, res, next) => {
+    if (req.query?.catalogue === 'storefront') return getAllProducts(req, res);
+    return next();
+});
 router.get('/', authMiddleware, authorizeRoles('admin', 'customer', 'tailor'), getAllProducts);
 
 router.get('/:id', authMiddleware, authorizeRoles('admin', 'customer', 'tailor'), getProductById);

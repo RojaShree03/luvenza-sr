@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, Check, Ruler, Sparkles, Plus, ShoppingBag, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, Check, Ruler, Sparkles, Plus, ShoppingBag, CheckCircle2, Undo2, Redo2, RotateCcw } from 'lucide-react';
 import api, { getErrorMessage } from '../services/api';
 import GarmentPreview from '../components/GarmentPreview';
 import VisualDesignOptions from '../components/VisualDesignOptions';
 import MeasurementEditor from '../components/MeasurementEditor';
-import { buildDesignChoices, designFields, persistedDesignOptions } from '../data/designOptions.mjs';
+import { buildDesignChoices, persistedDesignOptions } from '../data/designOptions.mjs';
 import './CustomizationStudio.css';
 
 const unpack = response => response.data?.data ?? response.data;
 const categoryForMeasurements = product => /trouser|bottom/.test(product?.category || '') ? 'bottoms' : /top|shirt|blouse/.test(product?.category || '') ? 'tops' : 'one-pieces';
-const silhouettesFor = category => category === 'bottoms' ? ['fitted', 'straight', 'relaxed', 'flared'] : category === 'tops' ? ['fitted', 'relaxed', 'straight'] : ['fitted', 'relaxed', 'A-line', 'straight', 'flared'];
-const defaultSilhouette = category => category === 'bottoms' ? 'straight' : category === 'tops' ? 'relaxed' : 'A-line';
 const money = value => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(value);
 
 export default function VisualCustomizationStudio() {
@@ -21,34 +19,61 @@ export default function VisualCustomizationStudio() {
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [editorOpen, setEditorOpen] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [savedId, setSavedId] = useState('');
-  const [silhouette, setSilhouette] = useState('A-line');
+  const [editingId, setEditingId] = useState(params.get('customizationId') || '');
+  const [schemas, setSchemas] = useState({});
+  const [past, setPast] = useState([]), [future, setFuture] = useState([]), [view, setView] = useState('front');
   useEffect(() => {
     let active = true;
-    Promise.all([api.get('/products?catalogue=storefront'), api.get('/measurements'), api.get('/design-components?available=true'), api.get('/customizations')])
-      .then(([p, m, c, d]) => {
+    Promise.all([api.get('/products?catalogue=storefront'), api.get('/measurements'), api.get('/design-components?available=true'), api.get('/customizations'), ...['dress', 'top', 'trousers', 'co-ord'].map(category => api.get(`/customizations/options?category=${category}`))])
+      .then(([p, m, c, d, ...definitions]) => {
         if (!active) return;
         const catalogue = unpack(p).products || [];
+        setSchemas(Object.fromEntries(['dress', 'top', 'trousers', 'co-ord'].map((category, index) => [category, unpack(definitions[index]).schema])));
         setProducts(catalogue); setMeasurements(unpack(m).measurements || []); setComponents(unpack(c).components || []); setItems(unpack(d).customizations || []);
-        const selected = catalogue.find(item => item._id === form.productId) || catalogue[0];
-        setSilhouette(defaultSilhouette(categoryForMeasurements(selected)));
-        setForm(current => ({ ...current, productId: selected?._id || '' }));
+        const saved = (unpack(d).customizations || []).find(item => item._id === params.get('customizationId'));
+        setEditingId(saved?._id || '');
+        const selected = catalogue.find(item => item._id === (saved?.productId?._id || form.productId)) || catalogue[0];
+        setForm(current => ({ ...current, productId: selected?._id || '', measurementId: saved?.measurementId?._id || saved?.measurementId || '', customizationName: saved?.customizationName || current.customizationName, notes: saved?.designOptions?.notes || '', choices: saved?.designOptions || {} }));
       }).catch(reason => { if (active) setError(getErrorMessage(reason)); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
   const selectedProduct = products.find(product => product._id === form.productId);
   const selectedMeasurement = measurements.find(profile => String(profile._id) === String(form.measurementId));
-  const options = useMemo(() => buildDesignChoices(components, selectedProduct), [components, selectedProduct]);
-  const silhouetteChoices = silhouettesFor(categoryForMeasurements(selectedProduct));
-  const silhouetteChoice = silhouetteChoices.find(name => name.toLowerCase() === silhouette.toLowerCase()) || silhouetteChoices[0];
-  const previewChoices = useMemo(() => ({ ...form.choices, silhouette: { name: silhouetteChoice, visual: silhouetteChoice.toLowerCase().replace(/[^a-z]/g, '') } }), [form.choices, silhouetteChoice]);
+  const schema = schemas[selectedProduct?.category || 'dress'];
+  const designFields = schema?.fields || [];
+  const options = useMemo(() => buildDesignChoices(components, selectedProduct, schema), [components, selectedProduct, schema]);
+  const visibleOptions = useMemo(() => {
+    const sleeve = form.choices.sleeve?.visual;
+    if (!options.sleeveLength || !sleeve) return options;
+    const allowed = sleeve === 'sleeveless' ? ['none'] : ['cap', 'short'].includes(sleeve) ? ['short'] : ['short', 'threequarter', 'full'];
+    return { ...options, sleeveLength: options.sleeveLength.filter(item => allowed.includes(item.visual)) };
+  }, [options, form.choices.sleeve?.visual]);
+  const previewChoices = form.choices;
   useEffect(() => {
-    setForm(current => ({ ...current, choices: Object.fromEntries(designFields.map(({ key }) => [key, options[key]?.find(option => option.name === current.choices[key]?.name) || options[key]?.[0]])) }));
+    if (!schema) return;
+    setForm(current => ({ ...current, choices: Object.fromEntries(schema.fields.map(({ key }) => [key, options[key]?.find(option => option.name === current.choices[key]?.name) || options[key]?.find(option => option.visual === selectedProduct?.defaultDesign?.[key]?.visual) || options[key]?.[0]])) }));
   }, [options]);
   function chooseProduct(product) {
-    setSavedId('');
-    setSilhouette(defaultSilhouette(categoryForMeasurements(product)));
-    const next = buildDesignChoices(components, product);
-    setForm(current => ({ ...current, productId: product._id, choices: Object.fromEntries(designFields.map(({ key }) => [key, next[key]?.[0]])) }));
+    setSavedId(''); setEditingId(''); setPast([]); setFuture([]);
+    const next = buildDesignChoices(components, product, schemas[product.category || 'dress']);
+    setForm(current => ({ ...current, productId: product._id, choices: Object.fromEntries((schemas[product.category || 'dress']?.fields || []).map(({ key }) => [key, next[key]?.find(option => option.visual === product.defaultDesign?.[key]?.visual) || next[key]?.[0]])) }));
+  }
+  function choose(key, choice) {
+    setSavedId(''); setPast(current => [...current.slice(-19), form.choices]); setFuture([]);
+    setForm(current => {
+      const choices = { ...current.choices, [key]: choice };
+      if (key === 'sleeve') choices.sleeveLength = options.sleeveLength?.find(item => item.visual === (choice.visual === 'sleeveless' ? 'none' : ['cap', 'short', 'puff', 'butterfly', 'flutter', 'ruffle'].includes(choice.visual) ? 'short' : choice.visual === 'threequarter' ? 'threequarter' : 'full'));
+      if (key === 'sleeveLength' && choice.visual === 'none') choices.sleeve = options.sleeve?.find(item => item.visual === 'sleeveless');
+      return { ...current, choices };
+    });
+  }
+  function restore(direction) {
+    const source = direction === 'undo' ? past : future;
+    if (!source.length) return;
+    const previous = source[source.length - 1];
+    if (direction === 'undo') { setPast(source.slice(0, -1)); setFuture(current => [...current, form.choices]); }
+    else { setFuture(source.slice(0, -1)); setPast(current => [...current, form.choices]); }
+    setForm(current => ({ ...current, choices: previous })); setSavedId('');
   }
   function measurementSaved(profile) {
     setSavedId('');
@@ -59,12 +84,16 @@ export default function VisualCustomizationStudio() {
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
+    if (!selectedMeasurement?.measurements?.unit) {
+      setError('This profile has no confirmed unit. Open the measurement editor, choose Saved profile, and confirm whether the existing values are centimetres or inches.');
+      setEditorOpen(true);
+      return;
+    }
     setBusy(true); setError(''); setNotice(''); setSavedId('');
     const choices = { ...form.choices };
-    if (/trouser|bottom/.test(selectedProduct?.category || '')) { delete choices.neck; delete choices.sleeve; }
     try {
-      choices.silhouette = { name: silhouetteChoice, visual: silhouetteChoice.toLowerCase().replace(/[^a-z]/g, '') };
-      const saved = unpack(await api.post('/customizations', { productId: form.productId, measurementId: form.measurementId, customizationName: form.customizationName.trim(), designOptions: persistedDesignOptions(choices, form.notes) })).customization;
+      const payload = { measurementId: form.measurementId, customizationName: form.customizationName.trim(), designOptions: persistedDesignOptions(choices, form.notes) };
+      const saved = unpack(await (editingId ? api.put(`/customizations/${editingId}`, payload) : api.post('/customizations', { ...payload, productId: form.productId }))).customization;
       if (saved?._id) setSavedId(saved._id);
       setItems(unpack(await api.get('/customizations')).customizations || []);
       setNotice('Your design is saved. The studio will confirm your choices and final price before payment.');
@@ -88,11 +117,11 @@ export default function VisualCustomizationStudio() {
       {editorOpen && <section className="studio-measurement-panel" aria-label="Create measurement profile"><div className="studio-section-title"><h2>Find your fit</h2><button type="button" className="studio-text-link" onClick={() => setEditorOpen(false)}>Back to my design</button></div><MeasurementEditor embedded profiles={measurements} onSaved={measurementSaved} category={categoryForMeasurements(selectedProduct)}/></section>}
       <form onSubmit={submit} className="studio-design-layout">
         <div className="studio-controls">
-          <section className="studio-option-panel"><div className="studio-section-title"><h2>Made in the details</h2><span className="studio-small-note">Select to preview</span></div><VisualDesignOptions options={options} choices={form.choices} category={selectedProduct?.category} onChange={(key, choice) => { setSavedId(''); setForm(current => ({ ...current, choices: { ...current.choices, [key]: choice } })); }}/><label htmlFor="garment-silhouette" className="field-label mt-4">Garment silhouette</label><select id="garment-silhouette" className="field" value={silhouetteChoice} onChange={event => { setSavedId(''); setSilhouette(event.target.value); }}>{silhouetteChoices.map(value => <option key={value} value={value}>{value === 'aline' ? 'A-line' : value.charAt(0).toUpperCase() + value.slice(1)}</option>)}</select><p className="studio-preference-note">Photography shows the original garment colour. These swatches and finishing details are unconfirmed design preferences; your designer confirms material availability and the final result.</p></section>
-          <section className="studio-option-panel"><div className="studio-section-title"><h2>Make it a perfect fit</h2><Ruler size={20} className="text-plum-600"/></div><label htmlFor="custom-measurements" className="field-label">Your saved measurement profile</label><select id="custom-measurements" className="field" required value={form.measurementId} onChange={event => { setSavedId(''); setForm(current => ({ ...current, measurementId: event.target.value })); }}><option value="">Choose your measurements</option>{measurements.map(profile => <option value={profile._id} key={profile._id}>{profile.profileName}</option>)}</select><button type="button" onClick={() => { setEditorOpen(true); window.setTimeout(() => document.querySelector('.studio-measurement-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); }} className="studio-add-measurements"><Plus size={15}/> Standard size or custom measurements</button><p className="studio-small-note mt-2">Start from an editable size chart, measure your own fit, or reuse a saved profile.</p></section>
-          <section className="studio-option-panel"><h2 className="font-display text-2xl text-plum-900">A personal note</h2><label htmlFor="custom-name" className="field-label mt-5">Name your design</label><input id="custom-name" required maxLength="100" className="field" value={form.customizationName} onChange={event => { setSavedId(''); setForm(current => ({ ...current, customizationName: event.target.value })); }}/><label htmlFor="custom-notes" className="field-label mt-4">Anything else your designer should know?</label><textarea id="custom-notes" rows="3" maxLength="1200" className="field" placeholder="A favourite detail, an occasion, or the fit you have in mind..." value={form.notes} onChange={event => { setSavedId(''); setForm(current => ({ ...current, notes: event.target.value })); }}/><button className="btn-primary mt-5 w-full !py-3.5" disabled={busy || !form.measurementId || !form.productId}>{busy ? 'Saving your design...' : 'Save my design'}<ArrowRight size={16}/></button>{!form.measurementId && <p className="studio-small-note mt-2 text-center">Choose or save a measurement profile to continue.</p>}</section>
+          <section className="studio-option-panel"><div className="studio-section-title"><h2>Made in the details</h2><span className="studio-small-note">Select to preview</span></div><div className="studio-history-controls"><button type="button" disabled={!past.length} onClick={() => restore('undo')}><Undo2 size={15}/> Undo</button><button type="button" disabled={!future.length} onClick={() => restore('redo')}><Redo2 size={15}/> Redo</button><button type="button" onClick={() => { setPast(current => [...current.slice(-19), form.choices]); setFuture([]); setForm(current => ({ ...current, choices: Object.fromEntries(designFields.map(({ key }) => [key, options[key]?.[0]])) })); }}><RotateCcw size={15}/> Reset</button></div><VisualDesignOptions fields={designFields} options={visibleOptions} choices={form.choices} category={selectedProduct?.category} onChange={choose}/><p className="studio-preference-note">Photography shows the original garment. Your designer confirms fabric availability, construction and the final price.</p></section>
+          <section className="studio-option-panel"><div className="studio-section-title"><h2>Make it a perfect fit</h2><Ruler size={20} className="text-plum-600"/></div><label htmlFor="custom-measurements" className="field-label">Your saved measurement profile</label><select id="custom-measurements" className="field" required value={form.measurementId} onChange={event => { setSavedId(''); setForm(current => ({ ...current, measurementId: event.target.value })); }}><option value="">Choose your measurements</option>{measurements.map(profile => <option value={profile._id} key={profile._id}>{profile.profileName}{profile.measurements?.unit ? '' : ' · unit needs confirmation'}</option>)}</select>{selectedMeasurement && !selectedMeasurement.measurements?.unit && <p role="alert" className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">This historical profile’s unit is unknown. Confirm it in the measurement editor before saving this design or applying its values.</p>}<button type="button" onClick={() => { setEditorOpen(true); window.setTimeout(() => document.querySelector('.studio-measurement-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); }} className="studio-add-measurements"><Plus size={15}/> Standard size or custom measurements</button><p className="studio-small-note mt-2">Start from an editable size chart, measure your own fit, or reuse a saved profile.</p></section>
+        <section className="studio-option-panel"><h2 className="font-display text-2xl text-plum-900">A personal note</h2><label htmlFor="custom-name" className="field-label mt-5">Name your design</label><input id="custom-name" required maxLength="100" className="field" value={form.customizationName} onChange={event => { setSavedId(''); setForm(current => ({ ...current, customizationName: event.target.value })); }}/><label htmlFor="custom-notes" className="field-label mt-4">Anything else your designer should know?</label><textarea id="custom-notes" rows="3" maxLength="1200" className="field" placeholder="A favourite detail, an occasion, or the fit you have in mind..." value={form.notes} onChange={event => { setSavedId(''); setForm(current => ({ ...current, notes: event.target.value })); }}/><button className="btn-primary mt-5 w-full !py-3.5" disabled={busy || !form.measurementId || !form.productId || !selectedMeasurement?.measurements?.unit}>{busy ? 'Saving your design...' : 'Save my design'}<ArrowRight size={16}/></button>{(!form.measurementId || !selectedMeasurement?.measurements?.unit) && <p className="studio-small-note mt-2 text-center">Choose or save a measurement profile with a confirmed unit to continue.</p>}</section>
         </div>
-        <aside className="studio-preview-column"><div className="studio-preview-card"><div className="studio-preview-top"><span>LIVE GARMENT PREVIEW</span><span className="studio-live-dot">Updates instantly</span></div><div className="studio-garment-stage"><GarmentPreview category={selectedProduct?.category || 'dress'} choices={previewChoices} measurements={selectedMeasurement?.measurements || {}} size={selectedMeasurement?.size || ''}/></div><div className="studio-preview-caption"><h2>{selectedProduct?.productName}</h2><p>Changes update as you design</p><small>Illustrative design preview. Final fabric and construction may vary.</small></div><div className="studio-design-summary">{[...designFields, { key: 'silhouette', title: 'Silhouette' }].filter(({ key }) => !(/trouser|bottom/.test(selectedProduct?.category || '') && ['neck', 'sleeve'].includes(key))).map(({ key, title }) => previewChoices[key] && <div key={key}><span>{title.replace(/^The |^Your /, '')}</span><strong>{previewChoices[key].name}</strong></div>)}</div><div className="studio-price"><span>Garment base price</span><strong>{selectedProduct?.pricing ? money(selectedProduct.pricing.newPrice) : 'Select a piece'}</strong></div><p className="studio-small-note px-5 pb-5">Customization costs are confirmed after studio review.</p></div><div className="studio-preview-help"><Sparkles size={18}/><p>Want to reopen this look?<br/>{savedId ? <Link to={`/app/try-on?customizationId=${savedId}`}>Open saved design <ArrowRight size={13}/></Link> : <span>Save your design to return to this preview.</span>}</p></div></aside>
+        <aside className="studio-preview-column"><div className="studio-preview-card"><div className="studio-preview-top"><span>LIVE GARMENT PREVIEW</span><span className="studio-live-dot">Updates instantly</span></div><div className="studio-view-controls" role="group" aria-label="Garment view"><button type="button" aria-pressed={view === 'front'} onClick={() => setView('front')}>Front</button><button type="button" aria-pressed={view === 'back'} onClick={() => setView('back')}>Back</button></div><div className="studio-garment-stage"><GarmentPreview category={selectedProduct?.category || 'dress'} choices={previewChoices} measurements={selectedMeasurement?.measurements || {}} size={selectedMeasurement?.size || ''} view={view}/></div><div className="studio-preview-caption"><h2>{selectedProduct?.productName}</h2><p>Changes update as you design</p><small>Illustrative design preview. Final fabric and construction may vary.</small></div><div className="studio-design-summary">{designFields.map(({ key, title }) => previewChoices[key] && <div key={key}><span>{title}</span><strong>{previewChoices[key].name}</strong></div>)}</div><div className="studio-price"><span>Garment base price</span><strong>{selectedProduct?.pricing ? money(selectedProduct.pricing.newPrice) : 'Select a piece'}</strong></div><p className="studio-small-note px-5 pb-5">Customization costs are confirmed after studio review.</p></div><div className="studio-preview-help"><Sparkles size={18}/><p>Want to reopen this look?<br/>{savedId ? <Link to={`/app/try-on?customizationId=${savedId}`}>Open saved design <ArrowRight size={13}/></Link> : <span>Save your design to return to this preview.</span>}</p></div></aside>
       </form>
     </>}
     <section className="studio-saved-designs"><div className="studio-section-title"><div><p className="studio-eyebrow">YOUR PERSONAL COLLECTION</p><h2>Designs in the making</h2></div><span className="studio-small-note">{items.length} saved {items.length === 1 ? 'design' : 'designs'}</span></div><div className="studio-request-grid">{items.map(item => <DesignRequest key={item._id} item={item} onAdd={addToBag}/>)}{!items.length && <div className="studio-empty-design"><Sparkles size={22}/><p>Your first design starts here.</p><span>Save your preferences and we’ll keep your pieces together.</span></div>}</div></section>

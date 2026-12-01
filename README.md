@@ -44,7 +44,9 @@ The integration database contains synthetic published catalogue products. Public
 
 ## Customer design and garment preview
 
-The storefront includes bundled catalogue photography, shopping filters, wishlist, bag and order history. In the customization studio, fabric, colour, neckline, sleeves, pattern, embellishment, buttons, length and silhouette selections update a live SVG garment illustration. Saved designs reopen with their stored options and owned measurement profile. Measurement profiles remain available for sizing and garment visualization.
+The storefront includes bundled catalogue photography, collection filters, wishlist, bag and order history. In the customization studio, fabric, colour, front and back neckline, sleeves, pattern, texture, waistline, hemline, closures, pockets, embellishment, buttons, length and silhouette selections update a live SVG garment illustration. Front and back views, undo, redo and reset are available. Saved designs reopen with their stored options and owned measurement profile. Measurement profiles remain available for sizing and garment visualization.
+
+An expanded 48-piece academic catalogue is prepared locally across eight collections. It has not been published to Atlas. Run `node scripts/previewAcademicCatalogue.js` from `luvenza-backend` to validate the records and 17 local image assets without a database connection. See [`docs/catalogue-assets.md`](docs/catalogue-assets.md) for photo sources, licensing and exact publication limits.
 
 The garment illustration is an SVG rendered in the customer browser. It needs no customer photograph, Python runtime, model download, cloud inference service or paid API. It is a design visualization and does not guarantee final fit. Catalogue image sources and licensing are documented in [`docs/catalogue-assets.md`](docs/catalogue-assets.md).
 

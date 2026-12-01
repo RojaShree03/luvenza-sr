@@ -21,6 +21,8 @@ const checkoutSchema = new mongoose.Schema({
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Customization'
         },
+        designSnapshot: mongoose.Schema.Types.Mixed,
+        measurementSnapshot: mongoose.Schema.Types.Mixed,
         productName: { type: String, required: true },
         quantity: { type: Number, required: true, min: 1 },
         selectedSize: { type: String, required: true },
@@ -38,6 +40,8 @@ const checkoutSchema = new mongoose.Schema({
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Customization'
         },
+        designSnapshot: mongoose.Schema.Types.Mixed,
+        measurementSnapshot: mongoose.Schema.Types.Mixed,
         quantity: { type: Number, required: true, min: 1 },
         selectedSize: { type: String, required: true }
     }]
@@ -63,6 +67,8 @@ const cartSchema = new mongoose.Schema({
             type: mongoose.Schema.Types.ObjectId,
             ref: 'Customization'
         },
+        designSnapshot: mongoose.Schema.Types.Mixed,
+        measurementSnapshot: mongoose.Schema.Types.Mixed,
 
         quantity: {
             type: Number,

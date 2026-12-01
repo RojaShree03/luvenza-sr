@@ -38,7 +38,7 @@ export default function Home() {
             </div>
           </div>
           <div className="atelier-photo">
-            <img src="/images/atelier-hero.jpg" alt="Tailored garments hanging on a studio clothing rail" fetchPriority="high" />
+            <img src="/images/atelier-hero.jpg" alt="Tailored garments hanging on a studio clothing rail" fetchpriority="high" />
           </div>
         </section>
         <section id="studio" className="atelier-studio" aria-labelledby="studio-title">

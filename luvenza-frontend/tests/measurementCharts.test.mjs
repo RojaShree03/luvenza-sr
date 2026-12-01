@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SIZES, standardMeasurements, convertMeasurements, convertValue, validateMeasurements, measurementPayload } from '../src/data/measurementCharts.mjs';
+import { SIZES, standardMeasurements, convertMeasurements, convertValue, validateMeasurements, measurementPayload, formatMeasurement, measurementSummary } from '../src/data/measurementCharts.mjs';
 
 test('each supported size fills category-specific body measurements without inventing height or garment lengths', () => {
   for (const size of SIZES) {
@@ -39,4 +39,20 @@ test('measurements validate category requirements and physical ranges in either 
 test('the API payload includes only known provided values and keeps the selected unit', () => {
   const payload = measurementPayload({ bust: '90', waist: '72', hip: '', height: '', unsupported: 'value' }, 'cm');
   assert.deepEqual(payload, { bust: 90, waist: 72, unit: 'cm' });
+});
+
+test('unknown historical units are never inferred or converted', () => {
+  assert.equal(formatMeasurement(35, undefined), '35 (unit not recorded)');
+  assert.equal(formatMeasurement(35, undefined, true), '35 (unit not recorded)');
+  assert.deepEqual(convertMeasurements({ bust: 35, waist: 28 }, undefined, 'cm'), {
+    bust: 35, waist: 28, hip: '', shoulder: '', armhole: '', sleeveLength: '', dressLength: '', height: ''
+  });
+  assert.match(measurementSummary({ bust: 35 }), /unit not recorded/);
+});
+
+test('confirmed legacy units preserve raw values and ordinary unit changes convert once', () => {
+  const confirmed = measurementPayload({ bust: 35, waist: 28 }, 'inches');
+  assert.deepEqual(confirmed, { bust: 35, waist: 28, unit: 'inches' });
+  assert.equal(convertValue(35, 'inches', 'inches'), 35);
+  assert.equal(convertValue(35, 'inches', 'cm'), 88.9);
 });

@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 
 // Allowed product fields
 const productFields = [
-    'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors',
+    'catalogueVisibility', 'image', 'imageAlt', 'category', 'collectionKey', 'colors',
+    'supportedFabrics', 'searchTags', 'sizeChart', 'defaultDesign',
     'productName',
     'rating',
     'reviewCount',
@@ -187,24 +188,11 @@ const patchProduct = async (req, res) => {
         }
 
         // Allow only predefined product fields
-        const allowedFields = [
-            'catalogueVisibility', 'image', 'imageAlt', 'category', 'colors',
-            'productName',
-            'rating',
-            'reviewCount',
-            'pricing',
-            'shortContent',
-            'features',
-            'availableSizes',
-            'initialQuantity',
-            'longDescription'
-        ];
-
         const updates = Object.keys(req.body);
 
         // Reject unknown fields
         const invalidFields = updates.filter(
-            field => !allowedFields.includes(field)
+            field => !productFields.includes(field)
         );
 
         if (invalidFields.length > 0) {

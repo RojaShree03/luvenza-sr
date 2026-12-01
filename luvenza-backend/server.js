@@ -61,6 +61,13 @@ const parseAllowedFrontendOrigins = configured => new Set(
 const allowedFrontendOrigins = parseAllowedFrontendOrigins(
     process.env.FRONTEND_URL?.trim() || 'http://localhost:5173'
 );
+// Local Vite origins are accepted only by non-production servers. Production
+// continues to use the explicit FRONTEND_URL allowlist above.
+if (process.env.NODE_ENV !== 'production') {
+    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:5175', 'http://127.0.0.1:5175']) {
+        allowedFrontendOrigins.add(origin);
+    }
+}
 
 app.use(cors({
     origin: (origin, callback) => callback(null, !origin || allowedFrontendOrigins.has(origin)),

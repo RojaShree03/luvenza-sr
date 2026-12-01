@@ -2,6 +2,7 @@ const Cart = require('../models/cart');
 const Order = require('../models/order');
 const Product = require('../models/product');
 const Customization = require('../models/customization');
+const Measurement = require('../models/measurement');
 const mongoose = require('mongoose');
 const { createHash, randomUUID } = require('node:crypto');
 const {
@@ -286,6 +287,8 @@ const validateCheckoutItems = async (items, userId) => {
             return { error: `${product.productName} is not available in size ${item.selectedSize}` };
         }
 
+        let designSnapshot;
+        let measurementSnapshot;
         if (item.customizationId) {
             if (!mongoose.Types.ObjectId.isValid(item.customizationId)) {
                 return { error: 'Cart contains an invalid customization' };
@@ -298,6 +301,14 @@ const validateCheckoutItems = async (items, userId) => {
             if (!customization) {
                 return { error: 'Customization is unavailable for this customer or product' };
             }
+            const measurement = await Measurement.findOne({
+                _id: customization.measurementId,
+                userId
+            });
+            if (!measurement) return { error: 'Customization measurements are unavailable' };
+            if (!measurement.measurements?.unit) return { error: 'Confirm the measurement unit before placing this order' };
+            designSnapshot = JSON.parse(JSON.stringify(item.designSnapshot || customization.designOptions || {}));
+            measurementSnapshot = JSON.parse(JSON.stringify(item.measurementSnapshot || measurement.measurements?.toObject?.() || measurement.measurements || {}));
         }
 
         const unitPrice = product.pricing?.newPrice;
@@ -317,6 +328,7 @@ const validateCheckoutItems = async (items, userId) => {
         orderItems.push({
             productId: product._id,
             ...(item.customizationId ? { customizationId: item.customizationId } : {}),
+            ...(designSnapshot ? { designSnapshot, measurementSnapshot } : {}),
             productName: product.productName,
             quantity: item.quantity,
             selectedSize: item.selectedSize,
@@ -430,6 +442,7 @@ const placeOrder = async (req, res) => {
             const snapshot = cart.items.map(item => ({
                 productId: item.productId?._id || item.productId,
                 ...(item.customizationId ? { customizationId: item.customizationId } : {}),
+                ...(item.designSnapshot ? { designSnapshot: item.designSnapshot, measurementSnapshot: item.measurementSnapshot } : {}),
                 quantity: item.quantity,
                 selectedSize: item.selectedSize
             }));

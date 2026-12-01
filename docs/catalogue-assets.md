@@ -13,8 +13,24 @@ The [Pexels license](https://www.pexels.com/license/) permits use on websites an
 | cotton-tee.jpg | Daniel & Hannah Snipes | [Cotton tee detail](https://www.pexels.com/photo/37704838/) |
 | ribbon-blouse.jpg | Eman Genatilan | [White puff-sleeve blouse](https://www.pexels.com/photo/28761338/) |
 | terracotta-tee.jpg | Dmitriy Steinke | [Orange tee on a hanger](https://www.pexels.com/photo/36392069/) |
+| embroidered-kurta.jpg | Muneeb Malhotra | [Embroidered kurta and dupatta](https://www.pexels.com/photo/elegant-woman-wearing-an-embroidered-kurta-and-dupatta-set-20792015/) |
+| olive-kurta.jpg | MK | [Embellished kurta](https://www.pexels.com/photo/brunette-in-elegant-kurta-with-embellishments-22064230/) |
+| red-kurti.jpg | Kunal Yadav | [Red traditional attire](https://www.pexels.com/photo/elegant-portrait-of-a-woman-in-traditional-indian-attire-35521738/) |
+| matching-set.jpg | Lucretius Mooka | [Matching set](https://www.pexels.com/photo/woman-with-short-hair-dressed-in-a-fashionable-matching-set-8205479/) |
+| blue-coord.jpg | Luna Joie | [Blue matching set](https://www.pexels.com/photo/young-woman-in-an-elegant-matching-set-and-high-heels-16934403/) |
+| office-blue.jpg | Vitaly Gariev | [Office fashion](https://www.pexels.com/photo/confident-businesswoman-in-a-modern-office-36733305/) |
+| evening-gown.jpg | Mustapha Damilola | [Evening gown](https://www.pexels.com/photo/elegant-woman-in-glamorous-evening-gown-35649468/) |
+| lace-blouse.jpg | Shotiko Photographer | [White lace blouse](https://www.pexels.com/photo/portrait-of-woman-in-white-lace-blouse-40675619/) |
+| blush-blouse.jpg | Elisabeth Ende | [Button blouse](https://www.pexels.com/photo/woman-in-white-button-up-shirt-7432236/) |
+| festive-kurta.jpg | Xena Fashion | [Embroidered kurta](https://www.pexels.com/photo/a-model-wearing-an-embroidered-traditional-kurta-20788490/) |
 
 These photographs illustrate the storefront catalogue. The customization studio renders configurable garment illustrations as SVG. Product photos remain ordinary storefront artwork and are not used as preview textures.
+
+The prepared 48-product expansion uses these 17 locally optimized photographs across multiple fictional styles. Some photos are editorial inspiration rather than an exact depiction of the named variant, colour or finish. The live SVG is an illustration of selections, not a photograph of a finished piece. Original source pages and the Pexels license should be rechecked before publishing the expanded catalogue externally.
+
+## Prepared expansion
+
+Run `node scripts/previewAcademicCatalogue.js` from `luvenza-backend` for an offline, read-only validation of 48 products, eight Category records, eight Collection records, Mongoose constraints and local image files. `--verify` additionally checks collisions on the isolated `luvenza_demo` database through a restricted account and makes no writes. `--apply` is coded for a later separately approved publication; it requires both `ACADEMIC_CATALOGUE_WRITE_APPROVED=1` and `ACADEMIC_DEMO_DB_WRITE_APPROVED=1`, verifies the database identity and user role, inserts only missing deterministic IDs in Category → Collection → Product order, and refuses name or ID collisions. Neither database mode was run during this visual review. The expansion is not seeded into Atlas until the visual design and catalogue are approved separately. Its deterministic product IDs begin at academic catalogue offset 2000, leaving the existing three demo products untouched.
 
 ## Catalogue isolation
 

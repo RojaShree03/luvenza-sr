@@ -19,6 +19,7 @@ const Order = require('../models/order');
 const Payment = require('../models/payment');
 const PaymentWebhookEvent = require('../models/paymentWebhookEvent');
 const { addToCart } = require('../controllers/cartController');
+const measurementController = require('../controllers/measurementController');
 const { createCustomization } = require('../controllers/customizationController');
 const { placeOrder } = require('../controllers/orderController');
 const adminOrders = require('../controllers/adminOrderController');
@@ -113,7 +114,7 @@ const seedCheckout = async label => {
             productId: product._id,
             measurementId: measurement._id,
             customizationName: `Synthetic style ${label}`,
-            designOptions: { fabric: 'synthetic' }
+            designOptions: { fabric: { name: 'Linen', visual: 'linen' } }
         }
     }, ['customer']);
     assert.equal(customRes.statusCode, 201, 'customer customization fixture');
@@ -123,12 +124,16 @@ const seedCheckout = async label => {
         body: { productId: String(product._id), customizationId: String(customization._id), quantity: 1, selectedSize: 'M' }
     }, ['customer']);
     assert.equal(cartRes.statusCode, 201, 'cart fixture');
+    assert.equal(cartRes.body.cart.items[0].designSnapshot.fabric.visual, 'linen', 'cart retains selected design');
+    assert.equal(cartRes.body.cart.items[0].measurementSnapshot.bust, 88, 'cart retains owned measurements');
     const checkoutKey = `checkout-${crypto.randomUUID()}`;
     const checkoutRes = await callAsUser(placeOrder, {
         user: { _id: customer._id },
         headers: { 'idempotency-key': checkoutKey }
     }, ['customer']);
     assert.equal(checkoutRes.statusCode, 201, 'checkout fixture');
+    assert.equal(checkoutRes.body.order.items[0].designSnapshot.fabric.visual, 'linen', 'order retains selected design');
+    assert.equal(checkoutRes.body.order.items[0].measurementSnapshot.bust, 88, 'order retains owned measurements');
     return { customer, product, measurement, customization, cart: cartRes.body.cart, order: checkoutRes.body.order, checkoutKey };
 };
 
@@ -502,4 +507,76 @@ test('22 webhook processing lease admits one worker and can be reclaimed after e
     const recovered = await webhookRepository.claimWebhookEvent({ eventId });
     assert.ok(recovered);
     assert.notEqual(recovered.processingToken, winner.processingToken);
+});
+
+test('23 customer corrects a synthetic unknown-unit profile in place without converting its historical values', async () => {
+    const customer = await User.create({
+        name: `Integration Measurement ${runId}`,
+        email: `measurement-${runId}-${crypto.randomUUID()}@example.invalid`,
+        phone: `7000${String(++counter).padStart(6, '0')}`,
+        password: `synthetic-${crypto.randomUUID()}`,
+        role: 'customer',
+        isActive: true
+    });
+    const legacy = await Measurement.create({
+        userId: customer._id,
+        profileName: 'Unknown unit synthetic fixture',
+        measurements: { bust: 35, waist: 28 }
+    });
+    assert.equal(legacy.measurements.unit, undefined);
+
+    const updated = await callAsUser(measurementController.updateMeasurement, {
+        user: { _id: customer._id },
+        params: { id: String(legacy._id) },
+        body: { profileName: 'Confirmed inch profile', measurements: { bust: 35, waist: 28, unit: 'inches' } }
+    }, ['customer']);
+    assert.equal(updated.statusCode, 200);
+    assert.equal(String(updated.body.measurement._id), String(legacy._id));
+    assert.equal(updated.body.measurement.measurements.bust, 35);
+    assert.equal(updated.body.measurement.measurements.waist, 28);
+    assert.equal(updated.body.measurement.measurements.unit, 'inches');
+
+    const otherCustomer = await User.create({
+        name: `Integration Other Measurement ${runId}`,
+        email: `other-measurement-${runId}-${crypto.randomUUID()}@example.invalid`,
+        phone: `7001${String(++counter).padStart(6, '0')}`,
+        password: `synthetic-${crypto.randomUUID()}`,
+        role: 'customer',
+        isActive: true
+    });
+    const wrongOwner = await callAsUser(measurementController.updateMeasurement, {
+        user: { _id: otherCustomer._id },
+        params: { id: String(legacy._id) },
+        body: { profileName: 'Unauthorized', measurements: { bust: 35, unit: 'inches' } }
+    }, ['customer']);
+    assert.equal(wrongOwner.statusCode, 404);
+});
+
+test('24 unknown-unit historical profiles cannot be used for new customizations or cart items', async () => {
+    const { customer, product } = await makeCustomerProduct('unknown-unit-guard');
+    const measurement = await Measurement.create({
+        userId: customer._id,
+        profileName: 'Unknown unit synthetic guard',
+        measurements: { bust: 35, waist: 28 }
+    });
+    const customization = await Customization.create({
+        userId: customer._id,
+        productId: product._id,
+        measurementId: measurement._id,
+        customizationName: 'Historical synthetic design',
+        designOptions: { fabric: { name: 'Linen', visual: 'linen' } }
+    });
+    const create = await callAsUser(createCustomization, {
+        user: { _id: customer._id },
+        body: { productId: product._id, measurementId: measurement._id, customizationName: 'New design', designOptions: {} }
+    }, ['customer']);
+    assert.equal(create.statusCode, 400);
+    assert.match(create.body.message, /Confirm whether this historical measurement profile/);
+
+    const cart = await callAsUser(addToCart, {
+        user: { _id: customer._id },
+        body: { productId: String(product._id), customizationId: String(customization._id), quantity: 1, selectedSize: 'M' }
+    }, ['customer']);
+    assert.equal(cart.statusCode, 400);
+    assert.match(cart.body.message, /Confirm the measurement unit/);
 });

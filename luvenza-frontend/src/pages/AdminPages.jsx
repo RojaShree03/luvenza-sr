@@ -3,11 +3,13 @@ import StatusBadge from "../components/StatusBadge";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import api,{getErrorMessage} from "../services/api";
+import { measurementSummary } from "../data/measurementCharts.mjs";
 
 export function AdminOrders(){return <ResourcePage title="Order management" endpoint="/admin/orders" description="Approve paid Orders, update production progress and assign staff." columns={[
  {key:"_id",label:"Order",render:r=>(r._id||"").slice(-8)},
  {key:"customerId",label:"Customer",render:r=>r.customerId?.name||r.customerId?.email||"—"},
  {key:"totalAmount",label:"Amount",render:r=>`₹${r.totalAmount??"—"}`},
+ {key:"items",label:"Garment measurements",render:r=><div className="space-y-2">{(r.items||[]).map((item,index)=><div key={index}><strong className="text-xs">{item.productName||"Garment"} · {item.selectedSize}</strong><p className="text-xs text-stone-600">{item.measurementSnapshot?measurementSummary(item.measurementSnapshot):"No measurements attached"}</p></div>)}</div>},
  statusColumn,
  {key:"assignedTailor",label:"Tailor",render:r=>r.assignedTailor?.name||"Unassigned"},
  {key:"assignedDeliveryPartner",label:"Delivery partner",render:r=>r.assignedDeliveryPartner?.name||"Unassigned"}

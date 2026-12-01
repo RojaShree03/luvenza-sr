@@ -2,12 +2,14 @@ import ResourcePage,{statusColumn} from "../components/ResourcePage";
 import { useEffect,useState } from "react";
 import api,{getErrorMessage} from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import { measurementSummary } from "../data/measurementCharts.mjs";
 
 export function TailorOrders(){return <ResourcePage title="Assigned tailoring orders" endpoint="/tailor/orders" description="Accept your assigned work, record progress and mark completed tailoring." columns={[
  {key:"_id",label:"Order",render:r=>(r._id||"").slice(-8)},
  {key:"customerId",label:"Customer",render:r=>r.customerId?.name||"—"},
- {key:"customizationId",label:"Design",render:r=>{const d=r.customizationId;return <div><p>{d?.customizationName||"Standard style"}</p><p className="text-xs text-stone-500">{Object.entries(d?.designOptions||{}).map(([k,v])=>`${k}: ${typeof v==="object"?v.name||JSON.stringify(v):v}`).join(" · ")}</p><p className="text-xs text-stone-500">Measurements: {d?.measurementId?Object.entries(d.measurementId.measurements||{}).filter(([,v])=>v!==undefined&&v!==null&&v!=="").map(([k,v])=>`${k} ${v}${d.measurementId.unit||""}`).join(" · "):"Not attached"}</p></div>; }},
+ {key:"customizationId",label:"Design",render:r=>{const d=r.customizationId;return <div><p>{d?.customizationName||"Standard style"}</p><p className="text-xs text-stone-500">{Object.entries(d?.designOptions||{}).map(([k,v])=>`${k}: ${typeof v==="object"?v.name||JSON.stringify(v):v}`).join(" · ")}</p><p className="text-xs text-stone-500">Measurements: {d?.measurementId?measurementSummary(d.measurementId.measurements||{}):"Not attached"}</p></div>; }},
  {key:"createdAt",label:"Placed",render:r=>r.createdAt?new Date(r.createdAt).toLocaleDateString():"—"},
+ {key:"items",label:"Garment specifications",render:r=><div className="space-y-3">{(r.items||[]).map((item,index)=>{const design=item.designSnapshot||item.customizationId?.designOptions||{};const measurement=item.measurementSnapshot||item.customizationId?.measurementId?.measurements||{};return <div key={index}><strong>{item.productName||'Garment'} · {item.selectedSize}</strong><p className="text-xs text-stone-600">{Object.entries(design).filter(([,value])=>value?.name).map(([key,value])=>`${key}: ${value.name}`).join(' · ')||'Standard style'}</p><p className="text-xs text-stone-600">Measurements: {measurementSummary(measurement)}</p></div>;})}</div>},
  statusColumn
 ]} actions={[
  {label:"Send to quality check",method:"patch",path:"/progress",when:r=>r.status==="In_Production"}

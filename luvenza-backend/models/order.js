@@ -13,6 +13,8 @@ const orderItemSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Customization'
     },
+    designSnapshot: mongoose.Schema.Types.Mixed,
+    measurementSnapshot: mongoose.Schema.Types.Mixed,
 
     productName: {
         type: String,

@@ -42,7 +42,9 @@ const sameItem = (orderItem, committedItem) => {
         && sameNumber(orderItem.unitPrice, committedItem.unitPrice)
         && orderItem.unitPrice >= 0
         && sameNumber(orderItem.itemTotal, committedItem.itemTotal)
-        && orderItem.itemTotal >= 0;
+        && orderItem.itemTotal >= 0
+        && JSON.stringify(orderItem.designSnapshot ?? null) === JSON.stringify(committedItem.designSnapshot ?? null)
+        && JSON.stringify(orderItem.measurementSnapshot ?? null) === JSON.stringify(committedItem.measurementSnapshot ?? null);
 };
 
 const matchesCommittedOrderIntent = (order, customerId, checkout) => {
