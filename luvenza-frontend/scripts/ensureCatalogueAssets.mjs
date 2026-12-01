@@ -1,5 +1,6 @@
 import { copyFile, mkdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Keep the deployed public paths used by the accepted 16-product catalogue
 // present in Vercel's static output, even if a platform build omits public files.
@@ -22,8 +23,9 @@ const requiredImages = [
   'matching-set.jpg'
 ];
 
-const sourceDir = path.resolve('public/images/catalogue');
-const outputDir = path.resolve('dist/images/catalogue');
+const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sourceDir = path.join(frontendRoot, 'public/images/catalogue');
+const outputDir = path.join(frontendRoot, 'dist/images/catalogue');
 await mkdir(outputDir, { recursive: true });
 
 for (const filename of requiredImages) {
